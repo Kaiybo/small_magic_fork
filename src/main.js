@@ -1,6 +1,6 @@
 // Magic: a meadow, seen through the eyes of whoever is walking in it, staff in hand.
 //   ?capture       no clock: window.lab.step(dt, n) advances it (for stills and films)
-//   ?patch-test=1  as Patch's test opens it: no title to click through, no pause, no controller
+//   ?patch-test=1  as Patch's test opens it: it begins by itself once loaded, never pauses, and reads no controller
 //   ?nostaff       the staff is not drawn
 //   ?marks         a burnt patch and a frozen one by the start
 //   ?noruin        no ruin (the thing there is to break), and so no physics
@@ -31,8 +31,8 @@ const lap = (name) => { const now = performance.now(); timings[name] = Math.roun
 const loading = document.getElementById('loading');
 // The cover is over everything while the meadow is made, and until they begin.
 const title = document.getElementById('title'), bar = document.getElementById('sigil');
-if (capture || testing) title?.remove();
-let shown = true, loaded = false, told = 0.02, begun = capture || testing, paused = false;
+if (capture) title?.remove();
+let shown = true, loaded = false, told = 0.02, begun = capture, paused = false;
 const say = (text) => { told = Math.min(0.95, told + 0.1); if (loading) loading.textContent = text; bar?.style.setProperty('--p', told); };
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -228,7 +228,7 @@ if (!capture) {
     if (begun) return;
     begun = true; byPad = pad;
     title.classList.add('gone'); setTimeout(() => title.remove(), 1400);
-    if (!pad) dom.requestPointerLock?.()?.catch?.(() => {});
+    if (!pad && !testing) dom.requestPointerLock?.()?.catch?.(() => {});
     setTimeout(() => hint.classList.add('faded'), 12000);
     run();
   };
@@ -260,6 +260,7 @@ if (!capture) {
   bar?.style.setProperty('--p', 1);
   loading?.remove();
   if (begin) begin.hidden = false;
+  if (testing) start(false);
 }
 lab.ready = true;
 // for the measuring tools
