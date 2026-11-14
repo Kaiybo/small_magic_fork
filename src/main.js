@@ -222,7 +222,10 @@ if (!capture) {
   // Start. Never while Patch tests it: its window cannot hold the mouse.
   const pauseEl = document.getElementById('pause'), resume = document.getElementById('resume'), begin = document.getElementById('begin');
   const dom = renderer.domElement;
-  let byPad = false, locked = false;
+  let byPad = false, locked = false, device = 'keys';
+  // what they are told follows what they last used: a pad left plugged in changes nothing for someone on the keys
+  const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts (hold for more) &middot; shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
+  const useDevice = (d) => { if (d === device) return; device = d; hint.innerHTML = TOLD[d]; resume.textContent = d === 'pad' ? 'Press Start to carry on' : 'Click to carry on'; };
   const setPaused = (v) => { if (!begun || testing || v === paused) return; paused = v; pauseEl.hidden = !v; if (v) { spells?.release(); padCast = false; } run(); };
   const start = (pad) => {
     if (begun) return;
@@ -236,24 +239,25 @@ if (!capture) {
   document.addEventListener('visibilitychange', () => { shown = !document.hidden; if (document.hidden) setPaused(true); else run(); });
   document.addEventListener('pointerlockchange', () => { const now = document.pointerLockElement === dom; if (locked && !now && !byPad) setPaused(true); locked = now; if (now) byPad = false; });
   addEventListener('keydown', (e) => {
+    useDevice('keys');
     if (e.code === 'KeyH') hint.classList.toggle('off');
     if (!begun) { if (!['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
     if (e.code === 'KeyP') setPaused(!paused);
   });
-  addEventListener('mousedown', () => { if (!begun) start(false); else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } });
+  addEventListener('mousedown', () => { useDevice('keys'); if (!begun) start(false); else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } });
   // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)
   const padWatch = () => {
     const pad = testing ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
     const any = pad?.buttons.some((b, i) => i !== 16 && b.pressed), startDown = Boolean(pad?.buttons[9]?.pressed);
     if (any && !begun) start(true);
     else if (begun && startDown && !padWatch.was) { byPad = true; setPaused(!paused); }
-    if (any && begun) { byPad = true; resume.textContent = 'Press Start to carry on'; }
+    if (any) { useDevice('pad'); if (begun) byPad = true; }
     padWatch.was = startDown;
     requestAnimationFrame(padWatch);
   };
   requestAnimationFrame(padWatch);
-  // (what a pad's player is told)
-  addEventListener('gamepadconnected', () => { hint.innerHTML = 'Left stick moves &middot; right stick looks &middot; right trigger casts (hold for more) &middot; shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses'; begin.textContent = 'Click, or press any button, to begin'; });
+  // (with a pad plugged in, they are told it can begin the game too)
+  addEventListener('gamepadconnected', () => { if (!testing) begin.textContent = 'Click, or press any button, to begin'; });
   // Patch may ask for less to be drawn on a PC that struggles: it lowers the pixel ratio the page sees, so the view is fitted again
   window.patch?.addEventListener?.('qualitychange', () => { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); fitView(); });
   // ready: the bar is full, and they are asked to begin
