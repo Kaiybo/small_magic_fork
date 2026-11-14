@@ -22,7 +22,7 @@ const out = resolve(here, 'shots/work');
 const [width, height] = flag('size', '1280x720').split('x').map(Number);
 mkdirSync(out, { recursive: true });
 const root = resolve(here, 'dist');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg' };
+const types = { '.webp': 'image/webp', '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg' };
 // --sound: the sound of it is worked out too (never played), written to shots/work/<name>.wav and put on the film
 const withSound = args.includes('--sound');
 const server = createServer((req, res) => {

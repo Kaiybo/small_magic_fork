@@ -21,6 +21,7 @@ import { createHole } from './hole.js';
 import { createTwister } from './twister.js';
 import { createSpells, SPELLS } from './spells.js';
 import { createSound } from './sound.js';
+import { spellBar } from './hud.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -84,14 +85,14 @@ lap('ruin');
 const flames = createFlames(air);
 scene.add(flames.mesh);
 const fire = createFire({ world, air, fx, flames });
-const signs = document.getElementById('spells');
-if (signs) signs.innerHTML = SPELLS.map((s, i) => `<span style="--c:${s.colour}"><b>${i + 1}</b>${s.name}</span>`).join('');
+const spellsBar = spellBar(document.getElementById('spells'), SPELLS);
 const beam = createBeam(air);
 scene.add(beam.mesh);
 const blast = createBlast({ air, world, fx, fire, ruin, scene });
 const hole = createHole({ air, world, fx, fire, ruin, scene });
 const twister = createTwister({ air, world, fx, fire, ruin, scene });
-const spells = staff ? createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, camera, walker, dom: renderer.domElement, onSelect: (i) => signs && [...signs.children].forEach((el, k) => el.classList.toggle('on', k === i)) }) : null;
+const spells = staff ? createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, camera, walker, dom: renderer.domElement, onSelect: (i) => spellsBar.select(i) }) : null;
+spellsBar.select(spells?.selected ?? 0);
 fitting.push(() => post.resize());
 lap('staff');
 
@@ -133,6 +134,8 @@ function tick(dt) {
   fire.step(dt * pace, camera.position);
   fx.update(dt * pace);
   sound?.update(dt, { blast, hole, twister, ruin, camera, fire, cast: spells?.cast, world, walker });
+  // (the rim of the spell in hand fills as it is gathered, and stands full while it is poured or held open)
+  if (spells) { const c = spells.cast; spellsBar.charge(c.holding ? c.charge : blast.charge > 0 ? blast.charge : c.pour || hole.phase === 'open' || twister.phase === 'gather' || twister.phase === 'live' ? 1 : 0); }
   // (the day goes dark red for a blast being gathered, and violet for a singularity)
   // (and the grey of a storm for a whirlwind)
   if (twister.dark > hole.dark && twister.dark > blast.dark) { post.doom = twister.dark; post.doomTint(0.2 + 0.3 * twister.fire, 0.25 - 0.08 * twister.fire, 0.34 - 0.24 * twister.fire, 0.3); }
@@ -224,7 +227,7 @@ if (!capture) {
   const dom = renderer.domElement;
   let byPad = false, locked = false, device = 'keys';
   // what they are told follows what they last used: a pad left plugged in changes nothing for someone on the keys
-  const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts (hold for more) &middot; shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
+  const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts, hold for more<br>Shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
   const useDevice = (d) => { if (d === device) return; device = d; hint.innerHTML = TOLD[d]; resume.textContent = d === 'pad' ? 'Press Start to carry on' : 'Click to carry on'; };
   const setPaused = (v) => { if (!begun || testing || v === paused) return; paused = v; pauseEl.hidden = !v; if (v) { spells?.release(); padCast = false; } run(); };
   const start = (pad) => {
@@ -247,7 +250,7 @@ if (!capture) {
   addEventListener('mousedown', () => { useDevice('keys'); if (!begun) start(false); else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } });
   // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)
   const padWatch = () => {
-    const pad = testing ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
+    const pad = testing || q.has('nopad') ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
     const any = pad?.buttons.some((b, i) => i !== 16 && b.pressed), startDown = Boolean(pad?.buttons[9]?.pressed);
     if (any && !begun) start(true);
     else if (begun && startDown && !padWatch.was) { byPad = true; setPaused(!paused); }

@@ -6,7 +6,8 @@ engine: three.js
 # Small Magic
 
 First-person staff magic in a painted meadow. Seven spells, from a fire bolt to a tornado and a black hole, and a
-hamlet whose buildings and trees really come apart. Everything seen is drawn by code: there are no models or textures.
+hamlet whose buildings and trees really come apart. The whole world is drawn by code: there are no models or textures.
+Only the seven spell medallions on screen and the cover are painted pictures.
 
 ![The explosion being gathered over the keep](docs/rune-circles.jpg)
 

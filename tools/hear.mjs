@@ -20,7 +20,7 @@ const flag = (name, fallback) => { const i = args.indexOf(`--${name}`); return i
 const out = resolve(here, 'shots/work');
 mkdirSync(out, { recursive: true });
 const root = resolve(here, 'dist');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg' };
+const types = { '.webp': 'image/webp', '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg' };
 const server = createServer((req, res) => {
   let file = normalize(join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');

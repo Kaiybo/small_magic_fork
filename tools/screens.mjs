@@ -12,7 +12,7 @@ import { guard } from './no-pointer-lock.mjs';
 guard(chromium);
 const here = resolve(fileURLToPath(import.meta.url), '..', '..'), out = resolve(here, 'shots/work'), root = resolve(here, 'dist');
 mkdirSync(out, { recursive: true });
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg', '.jpg': 'image/jpeg' };
+const types = { '.webp': 'image/webp', '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.ogg': 'audio/ogg', '.jpg': 'image/jpeg' };
 const server = createServer((req, res) => {
   let file = normalize(join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
