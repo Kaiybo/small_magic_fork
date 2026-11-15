@@ -14,14 +14,21 @@ import { SHUT } from './hole.js';
 import { BOB } from './player.js';
 import { SITES } from './structures.js';
 
-const RATE = 48000;
+// The rate the sound is made at. A sound card may run at another (44.1 kHz is common, a headset on a call far lower):
+// the browser is asked for this one all the same and converts, so it sounds as it was made. If it will not, the
+// sound is made at whatever rate it gives: everything written by hand below is written at the context's own rate,
+// which a convolver insists on.
+const WANTED = 48000;
 // the six notes the circles of a blast are written to, lowest circle first
 const NOTES = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0];
 const RECORDINGS = 'audio/';
 
 export function createSound({ offline = 0 } = {}) {
   const AC = window.AudioContext ?? window.webkitAudioContext;
-  const ctx = offline ? new OfflineAudioContext(2, Math.ceil(offline * RATE), RATE) : new AC({ latencyHint: 'interactive' });
+  let ctx;
+  if (offline) ctx = new OfflineAudioContext(2, Math.ceil(offline * WANTED), WANTED);
+  else { try { ctx = new AC({ latencyHint: 'interactive', sampleRate: WANTED }); } catch { ctx = new AC({ latencyHint: 'interactive' }); } }
+  const RATE = ctx.sampleRate;
   const t = () => ctx.currentTime;
   const R = Math.random;
   const G = (v = 1) => { const g = ctx.createGain(); g.gain.value = v; return g; };
@@ -71,7 +78,7 @@ export function createSound({ offline = 0 } = {}) {
   // ---- what sounds are made of
   const noises = {};
   for (const kind of ['white', 'pink', 'brown']) {
-    const n = RATE * 3, b = ctx.createBuffer(2, n, RATE);
+    const n = Math.floor(RATE * 3), b = ctx.createBuffer(2, n, RATE);
     for (let c = 0; c < 2; c++) {
       const d = b.getChannelData(c); let b0 = 0, b1 = 0, b2 = 0, last = 0;
       for (let i = 0; i < n; i++) {

@@ -32,6 +32,8 @@
       #name { font-size: 3.5vh; letter-spacing: 0.52em; margin-right: -0.52em; font-weight: normal; text-shadow: 0 0 2.2vh rgba(255, 190, 110, 0.35); }
       #said { height: 2.6vh; display: grid; place-items: center; }
       #loading { font-size: 1.45vh; letter-spacing: 0.36em; margin-right: -0.36em; opacity: 0.6; }
+      #loading.failed { opacity: 0.95; }
+      #note { position: absolute; left: 0; right: 0; bottom: 5vh; text-align: center; font-size: 1.3vh; letter-spacing: 0.3em; opacity: 0.5; }
       #begin { font-size: 1.9vh; letter-spacing: 0.36em; margin-right: -0.36em; animation: breathe 2.6s ease-in-out infinite; }
       @keyframes arrive { from { opacity: 0; } }
       @keyframes turn { to { transform: rotate(360deg); } }
@@ -104,6 +106,7 @@
       </div>
       <h1 id="name">Small Magic</h1>
       <div id="said"><span id="loading">Waking the meadow</span><span id="begin" hidden>Click to begin</span></div>
+      <div id="note" hidden></div>
     </div>
     <script>
       // The rune circle, drawn here once (and afterwards moved and written by CSS alone). Outside: a rim, a ring of

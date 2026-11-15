@@ -36,11 +36,27 @@ if (capture) title?.remove();
 let shown = true, loaded = false, told = 0.02, begun = capture, paused = false;
 const say = (text) => { told = Math.min(0.95, told + 0.1); if (loading) loading.textContent = text; bar?.style.setProperty('--p', told); };
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+// If making the game fails, they are told so, and are not left looking at a circle that will never close.
+let ready = false;
+const failed = (e) => { if (ready || !loading?.isConnected) return; loading.textContent = 'Could not start: reload the page'; loading.classList.add('failed'); console.error('loading failed:', e?.reason ?? e?.error ?? e?.message ?? e); };
+addEventListener('error', failed);
+addEventListener('unhandledrejection', failed);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(capture ? 1 : Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.autoClear = false;
+// A browser with its hardware acceleration off draws on the processor: a frame takes seconds, and loading minutes.
+// They are told what to change, at once, and nothing more is made. (?slow: go on all the same.)
+{
+  const gl = renderer.getContext(), named = gl.getExtension('WEBGL_debug_renderer_info');
+  const card = named ? String(gl.getParameter(named.UNMASKED_RENDERER_WEBGL)) : '';
+  if (!capture && !q.has('slow') && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(card)) {
+    if (loading) { loading.textContent = 'Turn on hardware acceleration in your browser'; loading.classList.add('failed'); }
+    console.warn('drawn on the processor:', card);
+    await new Promise(() => {});
+  }
+}
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('view').appendChild(renderer.domElement);
@@ -81,6 +97,8 @@ say('Raising the walls');
 await turn();
 const ruin = q.has('noruin') ? null : await createRuin({ air, meadow: world, scene, fx, say, turn }).catch((e) => { console.warn('no buildings:', e); return null; });
 if (ruin) world.blockers = (f) => ruin.block(f);
+// (no WebGPU, or it failed: the meadow and the spells are all there, the buildings are not, and they are told why)
+else if (!q.has('noruin')) { const note = document.getElementById('note'); if (note) { note.textContent = 'No buildings here: this browser has no WebGPU'; note.hidden = false; } }
 lap('ruin');
 const flames = createFlames(air);
 scene.add(flames.mesh);
@@ -98,7 +116,8 @@ lap('staff');
 
 // Sound. A film of the game is made with no clock and no sound card: then the sound is worked out alongside, frame by
 // frame, only when it is asked for (?capture&sound=<seconds>).
-const sound = q.has('nosound') || (capture && !q.get('sound')) ? null : createSound({ offline: capture ? Number(q.get('sound')) : 0 });
+// (If a browser will not make it, the game is played without: it is never a reason not to load.)
+const sound = q.has('nosound') || (capture && !q.get('sound')) ? null : (() => { try { return createSound({ offline: capture ? Number(q.get('sound')) : 0 }); } catch (e) { console.warn('no sound:', e); return null; } })();
 if (sound && !capture) {
   for (const what of ['pointerdown', 'keydown']) addEventListener(what, () => sound.wake());
   addEventListener('keydown', (e) => { if (e.code === 'KeyM') sound.quiet = !sound.quiet; });
@@ -264,6 +283,7 @@ if (!capture) {
   // Patch may ask for less to be drawn on a PC that struggles: it lowers the pixel ratio the page sees, so the view is fitted again
   window.patch?.addEventListener?.('qualitychange', () => { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); fitView(); });
   // ready: the bar is full, and they are asked to begin
+  ready = true;
   bar?.style.setProperty('--p', 1);
   loading?.remove();
   if (begin) begin.hidden = false;
