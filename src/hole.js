@@ -175,6 +175,13 @@ export function createHole({ air, world, fx, fire, ruin, scene }) {
     release() { if (phase === 'open') { phase = 'shut'; since = 0; R0 = Rh; } },
     warm(p) { warm = 3; C.copy(p); },
 
+    /** For the spell of time: all that it is, to be written down; and put back as it was. */
+    memory() { return { phase, grip, closing, held, age, since, real, turned, Rh, R0, power, dark, shake, pace, white, fov, blur, shockR, shockP, gone, cx: C.x, cy: C.y, cz: C.z, gx: G.x, gy: G.y, gz: G.z }; },
+    recall(o) {
+      ({ phase, grip, closing, held, age, since, real, turned, Rh, R0, power, dark, shake, pace, white, fov, blur, shockR, shockP, gone } = o);
+      C.set(o.cx, o.cy, o.cz); G.set(o.gx, o.gy, o.gz);
+      if (phase === 'idle') { show(0, 0); wave.visible = false; if (fx.attract === pull) fx.attract = null; U.uHole.value.w = 0; U.uShock.value.w = 0; }
+    },
     update(dt, realDt, eye) {
       pace = 1; shake = 0; light.power = 0; blur = 0; gone = 0;
       let wantDark = 0, wantFov = 0;

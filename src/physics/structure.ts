@@ -80,6 +80,10 @@ export class Structure {
   private readonly weldOf = new Map<Joint, number>();
   /** Welds broken so far (by load, or the cannon). */
   broken = 0;
+  /** Every weld that has gone, in the order they went (broken by load, or cut). */
+  readonly order: number[] = [];
+  /** Welds made again and not yet given their strength back. */
+  readonly mending: number[] = [];
   /** Settling: steps taken, and a readback waited on. */
   private settled = 0;
   private waiting: Promise<void> | null = null;
@@ -244,10 +248,128 @@ export class Structure {
     if (i >= 0 && this.joints[i]) {
       this.joints[i] = null;
       this.broken++;
+      this.order.push(i);
       this.wake(this.welds[i].a);
       this.wake(this.welds[i].b);
     }
     return i;
+  }
+
+  /** A weld that broke is made again, as strong as it was (time gone back to before it broke). The two it joins must be where they were then. */
+  reweld(i: number): boolean {
+    const w = this.welds[i];
+    const a = this.bodies[w.a];
+    const b = this.bodies[w.b];
+    if (this.joints[i] || !a || !b) return false;
+    // (only if the two are where the weld would have them: joined from apart, they would be dragged together through everything between)
+    const f = weldFrame(this.pieces, w);
+    const pa = rotate(a.rotation, f.anchorA);
+    const pb = rotate(b.rotation, f.anchorB);
+    if (Math.hypot(a.position[0] + pa[0] - b.position[0] - pb[0], a.position[1] + pa[1] - b.position[1] - pb[1], a.position[2] + pa[2] - b.position[2] - pb[2]) > 0.25) return false;
+    const rule = { ...WELDS[w.kind], ...this.tuning.rules?.[w.kind] };
+    // (made unbreakable, as every weld is when it is first built: it comes to its load from nothing, and would
+    // snap at once at its own strength. `rearm` gives it that back once it has taken the load up.)
+    const j = this.world.addJoint(a, b, weldFrame(this.pieces, w));
+    this.joints[i] = j;
+    this.weldOf.set(j, i);
+    this.broken = Math.max(0, this.broken - 1);
+    this.mending.push(i);
+    return true;
+  }
+
+  /** The welds made again are given their strength back (a while after `reweld`, when they carry their loads). */
+  /**
+   * The welds as they are now, and what each is carrying, are kept. While pieces are held fast their welds carry
+   * nothing, and forget what they carried; let go again they would take their whole load up from nothing, and the
+   * tall and the slender would break. `recall` gives a weld back what it carried when this was last called.
+   */
+  keep(only: Iterable<number> | null = null): void {
+    // (only: the welds to keep afresh. Those of pieces that were already held fast are left as they were kept before:
+    // by now they have forgotten, and to keep them again would be to keep nothing.)
+    const list = only ? [...only] : null;
+    void this.world.solver.readJoints().then((d: Float32Array) => {
+      if (!this.kept || !list) { this.kept = Float32Array.from(d); return; }
+      if (this.kept.length < d.length) { const grown = new Float32Array(d.length); grown.set(this.kept); this.kept = grown; }
+      for (const i of list) { const j = this.joints[i]; if (!j) continue; const o = j.slot * JOINT_FLOATS; if (o + JOINT_FLOATS <= d.length) this.kept.set(d.subarray(o, o + JOINT_FLOATS), o); }
+    });
+  }
+  recall(list: Iterable<number>): number {
+    if (!this.kept) return 0;
+    const buffer = (this.world.solver as unknown as { jointBuffer: GPUBuffer }).jointBuffer;
+    let n = 0;
+    for (const i of list) {
+      const j = this.joints[i];
+      if (!j) continue;
+      const o = j.slot * JOINT_FLOATS;
+      if (o + JOINT_FLOATS > this.kept.length) continue;
+      this.world.device.queue.writeBuffer(buffer, o * 4, this.kept, o, JOINT_FLOATS);
+      n++;
+    }
+    return n;
+  }
+  private kept: Float32Array | null = null;
+
+  /** A weld that holds is taken out and made afresh: what it remembers of having bent is forgotten (its pieces have been put back as they were before it did). */
+  remake(i: number): boolean {
+    const j = this.joints[i];
+    if (!j) return false;
+    j.remove();
+    this.weldOf.delete(j);
+    this.joints[i] = null;
+    this.broken++;
+    return this.reweld(i);
+  }
+
+  /**
+   * While welds made again take up their loads, the welds about them carry more than their share, and would break
+   * though nothing has struck them: those within two pieces of a mended weld are made unbreakable as well, for
+   * as long. `rearm` gives them all their strength back.
+   */
+  holdAbout(): number {
+    if (!this.mending.length) return 0;
+    const pieces = new Set<number>();
+    for (const i of this.mending) { pieces.add(this.welds[i].a); pieces.add(this.welds[i].b); }
+    for (let hop = 0; hop < 2; hop++) for (const p of [...pieces]) for (const i of this.weldsOf[p]) { pieces.add(this.welds[i].a); pieces.add(this.welds[i].b); }
+    const seen = new Set(this.mending);
+    const buffer = (this.world.solver as unknown as { jointBuffer: GPUBuffer }).jointBuffer;
+    const one = new Float32Array([BIG]);
+    let n = 0;
+    for (const p of pieces) for (const i of this.weldsOf[p]) {
+      if (seen.has(i)) continue;
+      seen.add(i);
+      const j = this.joints[i];
+      if (!j || !(this.strength[i] > 0)) continue;
+      const o = j.slot * JOINT_FLOATS;
+      for (const at of [o + J_LAM_LIN + 3, o + J_YIELD, o + J_BREAK_BEND]) this.world.device.queue.writeBuffer(buffer, at * 4, one);
+      Object.assign(j as unknown as Record<string, unknown>, { breakForce: Infinity, breakOnPull: false, yieldForce: Infinity, breakBend: Infinity });
+      this.mending.push(i);
+      n++;
+    }
+    return n;
+  }
+
+  /** Up to `most` of them at a time (each is a few small writes to the card); gives back how many are still to do. */
+  rearm(most = Infinity): number {
+    const buffer = (this.world.solver as unknown as { jointBuffer: GPUBuffer }).jointBuffer;
+    const one = new Float32Array(1);
+    const put = (at: number, v: number) => { one[0] = v; this.world.device.queue.writeBuffer(buffer, at * 4, one); };
+    let n = 0;
+    for (const i of this.mending.splice(0, most)) {
+      const j = this.joints[i];
+      if (!j || !(this.strength[i] > 0)) continue;
+      const w = this.welds[i];
+      const rule = { ...WELDS[w.kind], ...this.tuning.rules?.[w.kind] };
+      const pull = Boolean(rule.pull);
+      const plastic = rule.yieldMargin !== undefined && rule.bend !== undefined && this.yieldAt[i] < Infinity;
+      const s = this.strength[i];
+      const o = j.slot * JOINT_FLOATS;
+      put(o + J_LAM_LIN + 3, pull ? -s : s);
+      put(o + J_YIELD, plastic ? this.yieldAt[i] : BIG);
+      put(o + J_BREAK_BEND, plastic ? rule.bend! : BIG);
+      Object.assign(j as unknown as Record<string, unknown>, { breakForce: s, breakOnPull: pull, yieldForce: plastic ? this.yieldAt[i] : Infinity, breakBend: plastic ? rule.bend! : Infinity });
+      n++;
+    }
+    return this.mending.length;
   }
 
   /** Cut a weld now (the cannon). */
@@ -257,6 +379,7 @@ export class Structure {
     j.remove();
     this.joints[i] = null;
     this.broken++;
+    this.order.push(i);
     this.wake(this.welds[i].a);
     this.wake(this.welds[i].b);
     return true;

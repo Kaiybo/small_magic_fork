@@ -60,6 +60,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   const s = Structure.build(world, built, { strength: 0.6, density: 1, friction: 1 });
   // they are put up with welds that cannot break, left to stand, and then each weld is given its strength from what it carries
   for (let guard = 0; !s.settle(6) && guard < 1200; guard++) { if (guard % 6 === 0) say?.('Raising the walls'); await sleep(1); }
+  // (every weld that has broken, in the order they went: the spell of time makes them again, last first)
+  const breaks = s.order;
   world.onBreak((joint) => {
     const i = s.markBroken(joint);
     // (a puff of dust where a joint in masonry lets go, now and then)
@@ -135,7 +137,6 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       pAlb *= 1.0 - 0.5 * smoothstep(0.76, 0.9, fr + 0.17 * pow(abs(fc - 0.5) * 2.0, 2.0));
       pAlb *= 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.06, min(fc, 1.0 - fc))) * (1.0 - smoothstep(0.7, 0.9, fr));
       pAlb *= 1.0 + 0.16 * smoothstep(0.3, 0.0, fr);
-      pAlb = mix(pAlb, mix(uG4, uG2, 0.5) * 0.7, smoothstep(0.62, 0.8, aNoise(vWorld.xz * 1.3 + vWorld.y)) * 0.35);
     } else pAlb *= 0.8;
     grey = 0.0;
   } else if (look < 4.5) {
@@ -210,6 +211,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     const g = { tree: t, n: groves.length, state: 'stand', pivot: foot, O: [...foot], Q: [0, 0, 0, 1], strip: 0, stripTo: 0, flag: 0, shown: false, H: t.h, L: Math.hypot(tip[0] - foot[0], tip[1] - foot[1], tip[2] - foot[2]), rest: t.clumps.map((c) => [...c]), x0: t.x, z0: t.z, y0: t.y, move: null,
       parts: t.parts.map((id) => { const p = meadow.parts[id], k = p.piece !== undefined ? kOf.get(p.piece) : undefined, pc = k !== undefined ? s.pieces[ids[k]] : null; return { id, k: k ?? -1, rest: pc ? [...pc.pos] : Ph(p.c), rot0: pc ? [...pc.rot] : [0, 0, 0, 1], log: false }; }) };
     groves.push(g);
+    g.clumps0 = t.clumps.map((c) => [...c]); g.home = [t.x, t.y, t.z];
     for (const p of g.parts) { PT.data.set([p.rest[0], p.rest[2], -p.rest[1], 0], p.id * 4); if (p.k >= 0) partOfK[p.k] = p.id; }
   }
   for (let k = 0; k < ids.length; k++) if (partOfK[k]) mesh.setMatrixAt(k, m.makeScale(0, 0, 0));
@@ -258,6 +260,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   };
   /** A tree that stands begins to fall, away along (dx, dy). */
   const fall = (g, dx, dy) => {
+    wake();
     if (g.state !== 'stand') return;
     const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
     // (how far over it goes: until its top is on the ground there, whatever the slope)
@@ -282,6 +285,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   };
   /** A tree is destroyed: its boughs go in leaves and splinters, and each stretch of its trunk is a log, let go to the physics going as velOf(where it is) says. */
   const toLogs = (g, velOf) => {
+    wake();
     if (g.state === 'logs') return;
     if (g.state === 'stand') uproot(g);
     follow(g);
@@ -326,18 +330,90 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   };
   const middle = (g) => poseOf(g, add3(g.pivot, [0, 0, g.H * 0.45]));
 
-  function draw() {
+  let replay = false, mendIn = 0, easing = 0;
+  // How many pieces may be in something's grip at once. With a castle and a village in reach a singularity took
+  // 2,600 and gave them all back in one frame, packed together: the physics took 33 ms a frame over that, and 200 at
+  // worst. With the hamlet alone it was about a thousand, and 11 ms. So it takes the nearest thousand and no more,
+  // and gives them back a hundred and fifty a frame, the outermost first, so that they are never all in one place.
+  const HOLD = 1000, OUT = 150, outgoing = [];
+  let holeAt = null, holeFar = Infinity;
+  const holding = () => { let n = 0; for (let k = 0; k < cap.length; k++) if (cap[k]) n++; return n; };
+  // (asleep: nothing has moved for a while, so the physics is not stepped. `wake()` at anything that could move a piece.)
+  let quiet = 0, asleep = false, stir = 0;
+  const wake = () => { quiet = 0; asleep = false; };
+  const EASE = 1.6;
+  // ---- only what is touched is live ----
+  // Measured with the castle and village built (4,105 pieces): the physics cost 4.5 ms a frame with every piece
+  // live, 1.7 ms with only those of one building live. So pieces are held fast (as a fixed body is) until they are
+  // wanted. They are kept in companies: pieces joined to one another by welds that still hold, which is to say a
+  // building, or what is left standing of one, or a single loose stone. A company is let go whole (a building
+  // with only its near half live would leave the far half hanging in the air), when a spell reaches where it
+  // stands, takes a piece of it, or something moving fast comes close to it. When the world has come to rest they
+  // are sorted into companies afresh (what broke apart is now several) and all are held fast again.
+  let comps = [], big = [];
+  const compOf = new Int32Array(ids.length).fill(-1);
+  const sortOut = () => {
+    const parent = Int32Array.from({ length: s.pieces.length }, (_, i) => i), find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    s.welds.forEach((w, i) => { if (s.joints[i] && !s.pieces[w.a].fixed && !s.pieces[w.b].fixed) parent[find(w.a)] = find(w.b); });
+    const byRoot = new Map();
+    comps = [];
     for (let k = 0; k < ids.length; k++) {
-      const piece = s.pieces[ids[k]], body = s.bodies[ids[k]];
-      const own = cap[k], p = own ? own.p : body ? body.position : piece.pos, q = own ? own.q : body ? body.rotation : piece.rot;
-      pos.set(p, k * 3); rot.set(q, k * 4);
-      if (partOfK[k]) continue;
-      m.compose(P.set(p[0], p[1], p[2]), Q.set(q[0], q[1], q[2], q[3]), S.set(piece.size[0], piece.size[1], piece.size[2])).premultiply(base);
-      mesh.setMatrixAt(k, m);
+      compOf[k] = -1;
+      if ((partOfK[k] && !logK[k]) || !s.bodies[ids[k]]) continue;
+      const r = find(ids[k]);
+      let c = byRoot.get(r);
+      if (c === undefined) { c = comps.length; byRoot.set(r, c); comps.push({ ks: [], lo: [1e9, 1e9, 1e9], hi: [-1e9, -1e9, -1e9], live: true }); }
+      compOf[k] = c;
+      const C = comps[c], sz = s.pieces[ids[k]].size, reach = Math.max(sz[0], sz[1], sz[2]) * 0.6;
+      C.ks.push(k);
+      for (let a = 0; a < 3; a++) { C.lo[a] = Math.min(C.lo[a], pos[k * 3 + a] - reach); C.hi[a] = Math.max(C.hi[a], pos[k * 3 + a] + reach); }
     }
-    mesh.instanceMatrix.needsUpdate = true;
+    big = comps.filter((C) => C.ks.length >= 6);
+  };
+  const letGo = (C) => {
+    if (!C || C.live) return;
+    C.live = true;
+    const welds = new Set();
+    for (const k of C.ks) { if (!cap[k]) s.bodies[ids[k]]?.setFixed(false); for (const i of s.weldsOf[ids[k]]) welds.add(i); }
+    // (its welds are given back what they carried when it was put to rest: held fast, they had forgotten)
+    s.recall(welds);
+  };
+  /** All are sorted into companies and held fast (the world is at rest). */
+  const holdAll = () => {
+    // (what each weld carries is kept: of those that were live, and of all of them the first time)
+    if (!comps.length) s.keep(); else { const welds = new Set(); for (const C of comps) if (C.live) for (const k of C.ks) for (const i of s.weldsOf[ids[k]]) welds.add(i); s.keep(welds); }
+    sortOut();
+    for (const C of comps) { C.live = false; for (const k of C.ks) if (!cap[k]) s.bodies[ids[k]]?.setFixed(true); }
+  };
+  /** Whatever stands within r of a place (in the physics' measures; z left out: at any height) is let go. */
+  const rouse = (x, y, z, r, list = comps) => { for (const C of list) if (!C.live && x + r > C.lo[0] && x - r < C.hi[0] && y + r > C.lo[1] && y - r < C.hi[1] && (z === null || (z + r > C.lo[2] && z - r < C.hi[2]))) letGo(C); };
+  const rouseAll = () => { for (const C of comps) letGo(C); };
+
+  const seenP = new Float32Array(ids.length * 3).fill(1e9), seenQ = new Float32Array(ids.length * 4);
+  function draw() {
+    let lo = Infinity, hi = -1;
+    stir = 0;
+    for (let k = 0; k < ids.length; k++) {
+      const piece = s.pieces[ids[k]];
+      // (while time is gone back over they are drawn where they were, which the spell of time has written here)
+      if (!replay) { const body = s.bodies[ids[k]], own = cap[k]; pos.set(own ? own.p : body ? body.position : piece.pos, k * 3); rot.set(own ? own.q : body ? body.rotation : piece.rot, k * 4); }
+      if (partOfK[k]) continue;
+      // (most of them stand still: only one that has moved since it was last drawn is drawn again, and only that stretch of them is sent to the card)
+      const p3 = k * 3, q4 = k * 4;
+      const moved = Math.abs(pos[p3] - seenP[p3]) + Math.abs(pos[p3 + 1] - seenP[p3 + 1]) + Math.abs(pos[p3 + 2] - seenP[p3 + 2]);
+      if (moved < 2e-5 && Math.abs(rot[q4] - seenQ[q4]) + Math.abs(rot[q4 + 1] - seenQ[q4 + 1]) + Math.abs(rot[q4 + 2] - seenQ[q4 + 2]) + Math.abs(rot[q4 + 3] - seenQ[q4 + 3]) < 2e-5) continue;
+      seenP[p3] = pos[p3]; seenP[p3 + 1] = pos[p3 + 1]; seenP[p3 + 2] = pos[p3 + 2]; seenQ[q4] = rot[q4]; seenQ[q4 + 1] = rot[q4 + 1]; seenQ[q4 + 2] = rot[q4 + 2]; seenQ[q4 + 3] = rot[q4 + 3];
+      m.compose(P.set(pos[p3], pos[p3 + 1], pos[p3 + 2]), Q.set(rot[q4], rot[q4 + 1], rot[q4 + 2], rot[q4 + 3]), S.set(piece.size[0], piece.size[1], piece.size[2])).premultiply(base);
+      mesh.setMatrixAt(k, m);
+      if (k < lo) lo = k; if (k > hi) hi = k;
+      if (moved > stir) stir = moved;
+      if (moved > 0.05 && moved < 5 && compOf[k] >= 0 && comps[compOf[k]]?.live) rouse(pos[p3], pos[p3 + 1], pos[p3 + 2], 1.4, big);
+    }
+    if (hi >= lo) { const im = mesh.instanceMatrix; im.clearUpdateRanges?.(); im.addUpdateRange?.(lo * 16, (hi - lo + 1) * 16); im.needsUpdate = true; }
   }
   draw();
+  // (they are raised and standing: all are held fast from the first, until something reaches them)
+  holdAll(); asleep = true;
 
   /** A point (or a direction) of the physics' own, into a block's own frame. */
   const local = (k, v, out) => out.copy(v).applyQuaternion(inv.set(-rot[k * 4], -rot[k * 4 + 1], -rot[k * 4 + 2], rot[k * 4 + 3]));
@@ -346,7 +422,103 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     get broken() { return s.broken; },
     /** How many blocks have moved more than half a metre from where they were built. */
     get fallen() { let f = 0; for (let k = 0; k < ids.length; k++) { const a = s.pieces[ids[k]].pos; if (Math.hypot(pos[k * 3] - a[0], pos[k * 3 + 1] - a[1], pos[k * 3 + 2] - a[2]) > 0.5) f++; } return f; },
-    update(dt) { if (dt > 0) world.update(dt); draw(); grow(dt); },
+    update(dt) {
+      if (replay) { draw(); for (const g of groves) { if (g.state !== 'stand' && g.state !== 'logs') follow(g); show(g); } if (stirred) { PT.tex.needsUpdate = true; stirred = false; } return; }
+      if (easing > 0) { easing = Math.max(0, easing - dt); world.gravity = [0, 0, -GRAVITY * (1 - easing / EASE) ** 2]; }
+      // (what a singularity held is given back to the physics, so many a frame: let go first, then set moving, as letting go stills a body)
+      for (let n = 0; n < OUT && outgoing.length; n++) {
+        const o = outgoing.pop(), own = cap[o.k], body = s.bodies[ids[o.k]];
+        if (!own || !body) continue;
+        body.setFixed(false);
+        body.set({ position: [...own.p], rotation: [...own.q], velocity: o.vel, angularVelocity: own.ax.map((v) => v * own.spin) });
+        cap[o.k] = null;
+      }
+      if (dt > 0 && !(asleep && mendIn <= 0 && easing <= 0)) world.update(dt);
+      // (welds made again by the spell of time are unbreakable for a moment, then as strong as they were)
+      if (dt > 0 && mendIn > 0 && (mendIn -= dt) <= 0 && s.rearm(350) > 0) mendIn = 1e-6;
+      draw(); grow(dt);
+      if (dt > 0) { if (stir > 1.5e-3 || cap.some(Boolean)) wake(); else if ((quiet += dt) > 2.5 && !asleep && mendIn <= 0 && easing <= 0 && !outgoing.length) { asleep = true; holdAll(); } }
+    },
+    /** Whether the physics is resting (nothing has moved for a while), and how far the piece that moved most went last frame. */
+    get asleep() { return asleep; },
+    get stir() { return stir; },
+    /** For the spell of time: where every piece is drawn (written to while time is gone back over), what has broken, and each tree as it is. */
+    memory: {
+      pos, rot, breaks, count: ids.length,
+      /** Pieces built one inside another (boxes that lie square, by more than `by` every way): they burst apart when the physics starts. For looking into what goes wrong. */
+      overlaps(by = 0.015, ground = false) {
+        const P = s.pieces, sq = P.map((p) => Math.abs(p.rot[3]) > 0.9999), out = [];
+        for (let i = 0; i < P.length; i++) if (sq[i] && (ground || P[i].mat !== 'ground')) for (let j = i + 1; j < P.length; j++) if (sq[j] && (ground ? (P[i].mat === 'ground') !== (P[j].mat === 'ground') : P[j].mat !== 'ground')) {
+          let o = Infinity; for (let a = 0; a < 3; a++) o = Math.min(o, (P[i].size[a] + P[j].size[a]) / 2 - Math.abs(P[i].pos[a] - P[j].pos[a]));
+          if (o > by) out.push(`${P[i].role}/${P[i].mat} in ${P[j].role}/${P[j].mat} by ${o.toFixed(2)} @${P[i].pos[0].toFixed(1)},${(-P[i].pos[1]).toFixed(1)},h${P[i].pos[2].toFixed(1)}`);
+        }
+        return out;
+      },
+      /** A trial: every piece further than r from (x, z) is held fast (or let go again), to see what the physics costs with only some of it live. */
+      get live() { return comps.filter((C) => C.live).reduce((n, C) => n + C.ks.length, 0); },
+      get companies() { return comps.length; },
+      holdFar(x, z, r, on = true) { let n = 0; for (let k = 0; k < ids.length; k++) { const body = s.bodies[ids[k]]; if (!body || partOfK[k] || cap[k]) continue; if (Math.hypot(pos[k * 3] - x, -pos[k * 3 + 1] - z) > r) { body.setFixed(on); n++; } } wake(); return n; },
+      /** What a piece is (for looking into what goes wrong). */
+      what: (k) => { const p = s.pieces[ids[k]]; return `${p.role}/${p.mat}${p.manual ? '/manual' : ''} welds ${s.weldsOf[ids[k]].length} held ${s.weldsOf[ids[k]].filter((i) => s.joints[i]).length}`; },
+      get replay() { return replay; },
+      set replay(v) { replay = v; },
+      trees() { return groves.map((g) => ({ state: g.state, flag: g.flag, O: [...g.O], Q: [...g.Q], strip: g.strip, stripTo: g.stripTo, move: g.move ? JSON.parse(JSON.stringify(g.move)) : null, burnt: g.tree.burnt, frost: g.tree.frost, burning: g.tree.burning })); },
+      /** A tree is put back as it was. `live`: time is let go again there, so its trunk in the physics is put back too. */
+      setTree(n, o, live) {
+        const g = groves[n], t = g.tree, logs = o.state === 'logs';
+        g.state = o.state; g.flag = o.flag; g.O = [...o.O]; g.Q = [...o.Q]; g.strip = o.strip; g.stripTo = o.stripTo; g.move = o.move ? JSON.parse(JSON.stringify(o.move)) : null;
+        for (const p of g.parts) if (p.k >= 0) { p.log = logs; logK[p.k] = logs ? 1 : 0; s.pieces[ids[p.k]].fixed = !logs; }
+        t.burnt = o.burnt; t.frost = o.frost; t.burning = o.burning;
+        if (logs) { t.clumps.length = 0; t.gone = true; }
+        else {
+          if (!t.clumps.length) for (const c of g.clumps0) t.clumps.push([...c]);
+          t.gone = false;
+          if (o.state === 'stand') { t.clumps.forEach((c, i) => { c[0] = g.clumps0[i][0]; c[1] = g.clumps0[i][1]; c[2] = g.clumps0[i][2]; }); t.x = g.home[0]; t.y = g.home[1]; t.z = g.home[2]; t.down = false; }
+          else { t.down = true; follow(g); }
+        }
+        meadow.treeChanged(t);
+        g.shown = true; show(g);
+        if (!live) return;
+        // (a tree that was in the air in something's grip has nothing holding it now: it comes down as logs)
+        if (o.state === 'held') { const v = o.move?.v ?? [0, 0, 0]; toLogs(g, () => [v[0], v[1], v[2]]); return; }
+        for (const p of g.parts) {
+          const body = p.k >= 0 ? s.bodies[ids[p.k]] : null;
+          if (!body || logs) continue;
+          body.setFixed(true);
+          if (o.state === 'stand') body.set({ position: [...p.rest], rotation: [...p.rot0] });
+        }
+        if (o.state === 'fall') park(g); else if (o.state === 'lying') lay(g);
+      },
+      /** The physics is put where the pieces are drawn, going as `vel` and `spin` say (three numbers a piece), and all but the first `kept` breaks are mended. */
+      restore(vel, spin, kept) {
+        wake();
+        let set = 0, mended = 0, moving = 0;
+        const put = [], made = new Set();
+        for (let k = 0; k < ids.length; k++) {
+          if (partOfK[k] && !logK[k]) continue;
+          const body = s.bodies[ids[k]];
+          if (!body) continue;
+          const bp = body.position, bq = body.rotation, held = cap[k] !== null;
+          const going = Math.abs(vel[k * 3]) + Math.abs(vel[k * 3 + 1]) + Math.abs(vel[k * 3 + 2]) + Math.abs(spin[k * 3]) + Math.abs(spin[k * 3 + 1]) + Math.abs(spin[k * 3 + 2]) > 1e-4;
+          const moved = Math.abs(bp[0] - pos[k * 3]) + Math.abs(bp[1] - pos[k * 3 + 1]) + Math.abs(bp[2] - pos[k * 3 + 2]) > 1e-3 || Math.abs(bq[0] * rot[k * 4] + bq[1] * rot[k * 4 + 1] + bq[2] * rot[k * 4 + 2] + bq[3] * rot[k * 4 + 3]) < 0.99999;
+          if (!held && !going && !moved) continue;
+          if (held) cap[k] = null;
+          if (going) moving++;
+          letGo(comps[compOf[k]]);
+          body.setFixed(false);
+          body.set({ position: [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], rotation: [rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]], velocity: [vel[k * 3], vel[k * 3 + 1], vel[k * 3 + 2]], angularVelocity: [spin[k * 3], spin[k * 3 + 1], spin[k * 3 + 2]] });
+          set++; put.push(ids[k]);
+        }
+        while (breaks.length > kept) { const i = breaks.pop(); for (const id of [s.welds[i].a, s.welds[i].b]) { const k = kOf.get(id); if (k !== undefined) letGo(comps[compOf[k]]); } if (s.reweld(i)) { mended++; made.add(i); } }
+        // (a weld that holds remembers how far it has bent: those of every piece put back are made afresh, or they would snap at finding it unbent)
+        for (const id of put) for (const i of s.weldsOf[id]) if (s.joints[i] && !made.has(i)) { made.add(i); if (s.remake(i)) mended++; }
+        // Welds made again carry nothing at first. If the world is at rest where time was let go, its weight is let
+        // down on them gently (as it is when the buildings are first raised), or tall slender things whip and shed
+        // their poles; if things are in the air, weight stays as it is and they fall as they were falling.
+        if (mended) { s.holdAbout(); easing = moving === 0 ? EASE : 0; mendIn = 4 + easing; }
+        return { set, mended };
+      },
+    },
     /** How many trees no longer stand. */
     get treesDown() { return groves.filter((g) => g.state !== 'stand').length; },
     /** Whoever walks is kept out of what still stands where it was built (f: their feet, moved if need be). What has fallen, or is only set down, they walk through. */
@@ -401,7 +573,9 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     /** Something bursts at p: the blocks nearest are torn from their welds, and all within `radius` are thrown from it.
      * (Thrown hard: a block low in a wall is pinned by the weight on it, and at under 10 m/s it stops within a hand's breadth.) */
     blast(p, radius, power) {
+      wake();
       const c = toPhys(p);
+      rouse(c[0], c[1], c[2], radius + 3);
       let reached = 0;
       // (trees: those near are destroyed, their trunks thrown as logs; those further off are thrown down, away from it)
       for (const g of groves) {
@@ -428,6 +602,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
      * out, faster the nearer in. `shut` (0 to 1): it is closing, and they are drawn in and whipped round.
      * (Steering them with a push every step ran away: the solver takes a steady push for a gravity and adds to it.) */
     orbit(c, n, reach, radius, shut, dt) {
+      wake();
       const pc = toPhys(c), N = [n.x, -n.z, n.y];
       // two ways across the plane
       let A = Math.abs(N[2]) < 0.9 ? [-N[1], N[0], 0] : [1, 0, 0]; const al = Math.hypot(...A); A = A.map((v) => v / al);
@@ -447,13 +622,30 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         carry(g, [0, 1, 2].map((a) => o.c0[a] + (pc[a] + (A[a] * co + B[a] * si) * r + N[a] * o.h * radius - o.c0[a]) * ease), dt);
         g.stripTo = Math.min(1, g.stripTo + dt * 0.32);
       }
+      const had = holding();
+      if (had === 0 && (!holeAt || Math.hypot(holeAt[0] - pc[0], holeAt[1] - pc[1], holeAt[2] - pc[2]) > 1)) {
+        const all = [];
+        for (let k = 0; k < ids.length; k++) if (s.bodies[ids[k]] && !(partOfK[k] && !logK[k])) all.push(Math.hypot(pos[k * 3] - pc[0], pos[k * 3 + 1] - pc[1], pos[k * 3 + 2] - pc[2]));
+        all.sort((a, b) => a - b);
+        holeAt = [...pc]; holeFar = all.length > HOLD ? all[HOLD - 1] + 0.5 : Infinity;
+      }
+      reach = Math.min(reach, holeFar);
+      let room = HOLD - had, reachNow = reach;
+      if (shut > 0 && room > 0) {
+        const ds = [];
+        for (let k = 0; k < ids.length; k++) if (!cap[k] && s.bodies[ids[k]] && !(partOfK[k] && !logK[k])) { const d = Math.hypot(pos[k * 3] - pc[0], pos[k * 3 + 1] - pc[1], pos[k * 3 + 2] - pc[2]); if (d <= reach) ds.push(d); }
+        if (ds.length > room) { ds.sort((a, b) => a - b); reachNow = ds[room - 1]; }
+      }
       for (let k = 0; k < ids.length; k++) {
         const body = s.bodies[ids[k]];
         if (!body || (partOfK[k] && !logK[k])) continue;
         let own = cap[k];
         if (!own) {
+          if (room <= 0) continue;
           const d = Math.hypot(pos[k * 3] - pc[0], pos[k * 3 + 1] - pc[1], pos[k * 3 + 2] - pc[2]);
-          if (d > reach || Math.random() > (shut > 0 ? 1 : dt * 3.2 * (1 - d / reach) ** 2)) continue;
+          if (d > reachNow || Math.random() > (shut > 0 ? 1 : dt * 3.2 * (1 - d / reach) ** 2)) continue;
+          room--;
+          letGo(comps[compOf[k]]);
           s.release(ids[k]);
           const ax = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], l = Math.hypot(...ax) || 1;
           own = cap[k] = { t: 0, from: [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], q0: [rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]], p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0],
@@ -476,6 +668,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
      * stands near its foot is taken, the nearest first, carried up and round it by hand, and thrown out when it has
      * climbed some way; what it throws lands, and may be taken again. `tw.on` false: all it carries is let go. */
     twist(tw, dt) {
+      wake();
+      let twRoom = HOLD - holding();
       const bx = tw.x - ox, by = -(tw.z - oz), bz = tw.y - oy;
       // a tree is torn up whole, carried up and round and stripped, and at the last thrown: and what is thrown is logs
       for (const g of groves) {
@@ -507,7 +701,9 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         if (!own) {
           if (!tw.on) continue;
           const d = Math.hypot(pos[k * 3] - bx, pos[k * 3 + 1] - by), up = pos[k * 3 + 2] - bz;
-          if (d > tw.reach || up > 9 || Math.random() > dt * 4 * (1 - d / tw.reach) ** 1.5) continue;
+          if (twRoom <= 0 || d > tw.reach || up > 9 || Math.random() > dt * 4 * (1 - d / tw.reach) ** 1.5) continue;
+          twRoom--;
+          letGo(comps[compOf[k]]);
           s.release(ids[k]);
           const ax = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], l = Math.hypot(...ax) || 1;
           own = cap[k] = { tw: true, t: 0, from: [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], q0: [rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]], p: [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], q: [0, 0, 0, 1], v: [0, 0, 0],
@@ -540,7 +736,9 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     get held() { return cap.filter(Boolean).length; },
     /** What it held is let go, thrown out from c at about `speed`, mostly level; and what lies loose near c is thrown too. */
     fling(c, speed) {
+      wake();
       const pc = toPhys(c);
+      rouse(pc[0], pc[1], pc[2], 17);
       // (the trees it held come out of it as logs; those that stood near are thrown down)
       for (const g of groves) {
         if (g.state === 'held' && g.move.kind === 'orbit') toLogs(g, (at) => { let hx = at[0] - pc[0], hy = at[1] - pc[1]; if (Math.hypot(hx, hy) < 0.3) { const a = Math.random() * 6.283; hx = Math.cos(a); hy = Math.sin(a); } const hr = Math.hypot(hx, hy), sp = speed * (0.5 + 0.7 * Math.random()); return [(hx / hr) * sp, (hy / hr) * sp, sp * (0.1 + 0.3 * Math.random())]; });
@@ -555,21 +753,22 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         if (!own && d > 16) continue;
         if (Math.hypot(hx, hy) < 0.3) { const a = Math.random() * 6.283; hx = Math.cos(a); hy = Math.sin(a); }
         const hr = Math.hypot(hx, hy), sp = speed * (0.6 + 0.8 * Math.random());
-        if (own) {
-          // (given back to the physics as it is, going the way it was going and outward)
-          // (let go first, then set moving: letting go stills a body)
-          body.setFixed(false);
-          body.set({ position: [...own.p], rotation: [...own.q], velocity: [own.v[0] * 0.25 + (hx / hr) * sp, own.v[1] * 0.25 + (hy / hr) * sp, sp * (0.1 + 0.3 * Math.random())], angularVelocity: own.ax.map((v) => v * own.spin) });
-          cap[k] = null;
-        } else body.applyImpulse([(hx / hr) * sp * s.mass[ids[k]], (hy / hr) * sp * s.mass[ids[k]], sp * 0.3 * s.mass[ids[k]]]);
+        if (own) outgoing.push({ k, d, vel: [own.v[0] * 0.25 + (hx / hr) * sp, own.v[1] * 0.25 + (hy / hr) * sp, sp * (0.1 + 0.3 * Math.random())] });
+        else body.applyImpulse([(hx / hr) * sp * s.mass[ids[k]], (hy / hr) * sp * s.mass[ids[k]], sp * 0.3 * s.mass[ids[k]]]);
       }
+      // (the outermost go first)
+      outgoing.sort((a, b) => a.d - b.d);
     },
     /** A gust of so much power (0 to 1) passes (x, z), going along (dx, dz), so wide: with enough in it, what trees stand in its way are thrown down (a pine sooner than a broad tree). */
     gust(x, z, dx, dz, wide, power) {
+      wake();
+      rouse(x, -z, null, wide + 3);
       for (const g of groves) if (g.state === 'stand' && power >= (g.tree.kind === 'pine' ? 0.5 : 0.8) && Math.hypot(g.x0 - x, g.z0 - z) < wide * 0.7 + 1) fall(g, dx, -dz);
     },
     /** Wind over the ground at (x, z), blowing along (dx, dz): what stands in it within `wide` is pushed so hard (m/s²). */
     push(x, z, dx, dz, wide, accel, dt) {
+      wake();
+      rouse(x, -z, null, wide + 3);
       for (let k = 0; k < ids.length; k++) {
         const body = s.bodies[ids[k]];
         if (!body) continue;

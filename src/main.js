@@ -21,6 +21,7 @@ import { createHole } from './hole.js';
 import { createTwister } from './twister.js';
 import { createSpells, SPELLS } from './spells.js';
 import { createSound } from './sound.js';
+import { createTime } from './time.js';
 import { spellBar } from './hud.js';
 
 const q = new URLSearchParams(location.search);
@@ -109,7 +110,9 @@ scene.add(beam.mesh);
 const blast = createBlast({ air, world, fx, fire, ruin, scene });
 const hole = createHole({ air, world, fx, fire, ruin, scene });
 const twister = createTwister({ air, world, fx, fire, ruin, scene });
-const spells = staff ? createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, camera, walker, dom: renderer.domElement, onSelect: (i) => spellsBar.select(i) }) : null;
+const time = createTime({ air, world, fx, fire, ruin, blast, hole, twister, scene });
+fitting.push(() => time.resize(innerHeight * renderer.getPixelRatio()));
+const spells = staff ? createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, time, camera, walker, dom: renderer.domElement, onSelect: (i) => spellsBar.select(i) }) : null;
 spellsBar.select(spells?.selected ?? 0);
 fitting.push(() => post.resize());
 lap('staff');
@@ -134,10 +137,11 @@ const blastAt = new THREE.Vector3();
 function tick(dt) {
   dt = Math.min(dt, 1 / 20);
   // (a blast all but stops time for the instant it lands)
-  const pace = clock.pace * blast.pace * hole.pace;
+  // (and the spell of time stops it, and winds it back)
+  const pace = clock.pace * blast.pace * hole.pace * time.pace, back = time.back;
   // (a singularity opens the eye wider)
   if (Math.abs(camera.fov - (world.fov + hole.fov)) > 0.01) { camera.fov = world.fov + hole.fov; camera.updateProjectionMatrix(); }
-  air.uniforms.uNow.value += dt * pace;
+  air.uniforms.uNow.value += dt * pace - dt * back;
   const inp = input.read(dt);
   if (inp.cast !== null && spells) { if (inp.cast !== padCast) { padCast = inp.cast; if (padCast) spells.press(); else spells.release(); } if (inp.spell) spells.select(spells.selected + inp.spell); }
   if (inp.any) sound?.wake();
@@ -148,28 +152,35 @@ function tick(dt) {
   camera.updateMatrixWorld(true);
   world.update(dt, walker.feet, camera, walker.speed);
   staff?.update(dt, walker, camera, world.sunAt?.(camera.position) ?? 1);
+  time.before(dt);
   ruin?.update(dt * pace);
   if (spells) spells.update(dt * pace, dt); else { blast.update(dt * pace, dt, camera.position); hole.update(dt * pace, dt, camera.position); twister.update(dt * pace, dt, camera.position); }
   fire.step(dt * pace, camera.position);
-  fx.update(dt * pace);
-  sound?.update(dt, { blast, hole, twister, ruin, camera, fire, cast: spells?.cast, world, walker });
+  fx.update(dt * pace - time.went);
+  time.after(dt * pace);
+  sound?.update(dt, { blast, hole, twister, time, ruin, camera, fire, cast: spells?.cast, world, walker });
   // (the rim of the spell in hand fills as it is gathered, and stands full while it is poured or held open)
-  if (spells) { const c = spells.cast; spellsBar.charge(c.holding ? c.charge : blast.charge > 0 ? blast.charge : c.pour || hole.phase === 'open' || twister.phase === 'gather' || twister.phase === 'live' ? 1 : 0); }
+  if (spells) { const c = spells.cast; spellsBar.charge(time.phase !== 'idle' ? time.left : c.holding ? c.charge : blast.charge > 0 ? blast.charge : c.pour || hole.phase === 'open' || twister.phase === 'gather' || twister.phase === 'live' ? 1 : 0); }
   // (the day goes dark red for a blast being gathered, and violet for a singularity)
   // (and the grey of a storm for a whirlwind)
-  if (twister.dark > hole.dark && twister.dark > blast.dark) { post.doom = twister.dark; post.doomTint(0.2 + 0.3 * twister.fire, 0.25 - 0.08 * twister.fire, 0.34 - 0.24 * twister.fire, 0.3); }
+  // (and the cold silver of stopped time, gold while it is wound back)
+  post.doomWarm = time.dark > Math.max(twister.dark, hole.dark, blast.dark) ? 1 : 0;
+  if (time.dark > Math.max(twister.dark, hole.dark, blast.dark)) { post.doom = time.dark; const c = time.tint; post.doomTint(c[0], c[1], c[2], c[3]); }
+  else if (twister.dark > hole.dark && twister.dark > blast.dark) { post.doom = twister.dark; post.doomTint(0.2 + 0.3 * twister.fire, 0.25 - 0.08 * twister.fire, 0.34 - 0.24 * twister.fire, 0.3); }
   else if (hole.dark > blast.dark) { post.doom = hole.dark; const g = hole.gone; post.doomTint(0.07 * (1 - g), 0.035 * (1 - g), 0.3 * (1 - 0.9 * g), 0.22 * (1 - g)); } else { post.doom = blast.dark; post.doomTint(0.5, 0.06, 0.05); }
-  post.ink = blast.ink; post.white = Math.max(blast.white, hole.white, twister.white); post.blaze = blast.blaze;
-  if (hole.shockP > 0) post.shock(camera, hole.centre, hole.shockR, hole.shockP); else post.shock(camera, blastAt.copy(blast.centre).setY(blast.centre.y + 3), blast.shockR, blast.shockP);
+  post.ink = blast.ink !== 0 ? blast.ink : time.ink; post.wave = time.wave; post.rewind = time.streak; post.white = Math.max(blast.white, hole.white, twister.white, time.white); post.blaze = blast.blaze * (1 - 0.88 * time.on);
+  if (time.shockP > 0) post.shock(camera, time.centre, time.shockR, time.shockP);
+  else if (hole.shockP > 0) post.shock(camera, hole.centre, hole.shockR, hole.shockP); else post.shock(camera, blastAt.copy(blast.centre).setY(blast.centre.y + 3), blast.shockR, blast.shockP);
   post.hole(camera, hole.centre, hole.radius, hole.power, hole.blur, hole.reach * 1.05);
-  post.heat = Math.min(1, fire.glare * 0.85 + (spells?.glare ?? 0) * 0.6);
+  // (in stopped time the eye has all the time it wants to get used to a glare: the blaze over the whole view and the closing of the eye for fire ease off)
+  post.heat = Math.min(1, fire.glare * 0.85 + (spells?.glare ?? 0) * 0.6) * (1 - 0.6 * time.on);
   post.render(scene, camera, free ? null : staff, SUN);
 }
 
 // (the measuring tools were written for a figure seen from behind: these are the same handles on one seen from within)
 const head = new THREE.Vector3();
 const lab = window.lab = {
-  THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
+  THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, time, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
   player: walker,
   follow: { get yaw() { return walker.yaw; }, set yaw(v) { walker.yaw = v; }, get pitch() { return walker.pitch; }, set pitch(v) { walker.pitch = v; }, want: 0, distance: 0, pivot: new THREE.Vector3() },
   doll: { man: { bones: { Head: { getWorldPosition: (v) => v.copy(walker.feet).setY(walker.feet.y + 1.66) } } } },
@@ -214,6 +225,7 @@ function warmMagic() {
   blast.warm(ahead.clone().setY(world.ground(ahead.x, ahead.z)));
   hole.warm(ahead.clone());
   twister.warm(ahead.clone().setY(world.ground(ahead.x, ahead.z)));
+  time.warm();
 }
 timings.warm = [];
 for (let i = 0; i < (capture ? 3 : 6); i++) {

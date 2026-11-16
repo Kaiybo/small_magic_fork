@@ -600,10 +600,20 @@ export async function createWorld({ air, scene, say, turn }) {
     /** The ground is torn bare about a place (where a tree was pulled up). */
     bare(x, z, r) {
       const at = (v, o) => Math.floor(((v - o) / MAP.size) * 512);
+      // (what was there is kept, so that the spell of time can put it back)
+      const kept = { k: [], was: [] };
+      (kindMap.bares ??= []).push(kept);
       for (let j = Math.max(0, at(z - r, MAP.z0)); j <= Math.min(511, at(z + r, MAP.z0)); j++) for (let i = Math.max(0, at(x - r, MAP.x0)); i <= Math.min(511, at(x + r, MAP.x0)); i++) {
         const d = Math.hypot(MAP.x0 + ((i + 0.5) / 512) * MAP.size - x, MAP.z0 + ((j + 0.5) / 512) * MAP.size - z) / r, k = (j * 512 + i) * 4;
-        if (d < 1) { const f = 1 - d * d; kindMap[k] = Math.max(kindMap[k], 255 * f); kindMap[k + 2] *= 1 - f; kindMap[k + 3] *= 1 - f; }
+        if (d < 1) { const f = 1 - d * d; kept.k.push(k); kept.was.push(kindMap[k], kindMap[k + 2], kindMap[k + 3]); kindMap[k] = Math.max(kindMap[k], 255 * f); kindMap[k + 2] *= 1 - f; kindMap[k + 3] *= 1 - f; }
       }
+      U.tKind.value.needsUpdate = true;
+    },
+    /** How many times the ground has been torn bare; and back to how it was after only so many of them. */
+    get bared() { return kindMap.bares?.length ?? 0; },
+    unbare(n) {
+      const all = kindMap.bares ?? [];
+      while (all.length > n) { const b = all.pop(); for (let i = b.k.length - 1; i >= 0; i--) { const k = b.k[i]; kindMap[k] = b.was[i * 3]; kindMap[k + 2] = b.was[i * 3 + 1]; kindMap[k + 3] = b.was[i * 3 + 2]; } }
       U.tKind.value.needsUpdate = true;
     },
     /** A terrace is laid: it is walked on at its own height, and nothing grows through it. */

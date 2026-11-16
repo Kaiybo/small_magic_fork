@@ -935,6 +935,50 @@ export function createSound({ offline = 0 } = {}) {
   /** Something has happened that birds fly from: they are not heard for so many seconds, and then come back slowly. */
   let backIn = 16;
   // (`back`: how long they take to return: a long while after anything great, a few seconds after a small thing)
+  // ---- time, stopped and wound back. While it is stopped the world's own sound is dulled and set back, as through
+  // thick glass; the spell's own is not. A deep stroke as it stops, with the world's sound drawn away downward; a
+  // heavy clock, going slowly; wound back, the clock runs fast and breaths of noise grow and are cut off (sound
+  // heard backward); let go, the world's sound is let in again on a rising breath.
+  const timeBus = G(1); timeBus.connect(pre);
+  let tockIn = 0, tockAlt = false, swellIn = 0;
+  const tock = (at, alt, level) => {
+    const body = F('bandpass', alt ? 420 : 540, 5), low = F('lowpass', 1500, 0.6), e = G(0);
+    env(e.gain, at, [[0, 0.0001], [0.004, level], [0.09, level * 0.12], [0.3, 0.0001]], true);
+    chain(noise('white', at, at + 0.35), body, low, e, timeBus);
+    thud(at, level * 0.9, 0.3, timeBus);
+  };
+  const breath = (at, from, to, lasts, level, grows) => {
+    const band = F('bandpass', from, 1.1), e = G(0);
+    env(band.frequency, at, [[0, from], [lasts, to]], true);
+    env(e.gain, at, grows ? [[0, 0.0001], [lasts * 0.93, level], [lasts, 0.0001]] : [[0, 0.0001], [0.02, level], [lasts, 0.0001]], true);
+    chain(noise('white', at, at + lasts + 0.05), band, e, timeBus);
+    if (!grows) return;
+    const deep = F('lowpass', 140, 0.7), d = G(0);
+    env(d.gain, at, [[0, 0.0001], [lasts * 0.95, level * 2.6], [lasts, 0.0001]], true);
+    chain(noise('brown', at, at + lasts + 0.05), deep, d, shaper(2), timeBus);
+  };
+  function timeFeed(time, dt) {
+    const at = t();
+    for (const what of time.heard()) {
+      if (what === 'stop') {
+        breath(at, 3200, 140, 0.28, 0.5, false); thud(at + 0.05, 1.5, 1.7, timeBus); thud(at + 0.05, 1.1, 0.5, timeBus);
+        ears.frequency.cancelScheduledValues(at); ears.frequency.setTargetAtTime(380, at, 0.05);
+        hush.gain.cancelScheduledValues(at); hush.gain.setTargetAtTime(0.3, at, 0.05);
+        tockIn = 1;
+      } else if (what === 'back') swellIn = 0;
+      else if (what === 'go') {
+        breath(at, 160, 3600, 0.32, 0.45, true); thud(at + 0.31, 1, 0.8, timeBus);
+        ears.frequency.cancelScheduledValues(at); ears.frequency.setTargetAtTime(20000, at + 0.22, 0.12);
+        hush.gain.cancelScheduledValues(at); hush.gain.setTargetAtTime(1, at + 0.22, 0.1);
+      }
+    }
+    if (time.phase === 'idle') return;
+    hushed(4);
+    const back = time.back;
+    if ((tockIn -= dt) <= 0) { tock(at, tockAlt, back > 0 ? 0.3 : 0.42); tockAlt = !tockAlt; tockIn = back > 0 ? Math.max(0.085, 0.34 / back) : 1; }
+    if (back > 0 && (swellIn -= dt) <= 0) { const lasts = Math.max(0.36, 0.95 / (0.6 + 0.4 * back)); breath(at, 240 + 300 * R(), 900 + 1400 * R(), lasts, 0.34, true); swellIn = lasts * 0.84; }
+  }
+
   const hushed = (seconds, back = 16) => { if (seconds >= quietFor) backIn = quietFor > 0 ? Math.max(backIn, back) : back; quietFor = Math.max(quietFor, seconds); };
   function placeFeed(world, walker, dt) {
     if (!loaded) return;
@@ -988,7 +1032,8 @@ export function createSound({ offline = 0 } = {}) {
     get volume() { return volume; }, set volume(v) { volume = v; out.gain.setTargetAtTime(quiet ? 0 : 0.9 * v, t(), 0.03); },
     get quiet() { return quiet; }, set quiet(v) { quiet = v; out.gain.setTargetAtTime(v ? 0 : 0.9 * volume, t(), 0.03); },
     cue, stepsAt,
-    update(dt, { blast, hole, twister, ruin, camera, fire, cast, world, walker }) {
+    update(dt, { blast, hole, twister, time, ruin, camera, fire, cast, world, walker }) {
+      if (time) timeFeed(time, dt);
       const m = camera.matrixWorld.elements;
       eye.x = camera.position.x; eye.y = camera.position.y; eye.z = camera.position.z; eye.rx = m[0]; eye.rz = m[2];
       if (world && walker) { stepFeed(world, walker); placeFeed(world, walker, dt); }
@@ -997,7 +1042,7 @@ export function createSound({ offline = 0 } = {}) {
       if (cast?.pour === 'frost') hushed(3, 5);
       if (cast) {
         // a different spell taken up: a small swish, and no more
-        if (keyWas && cast.key !== keyWas) seal(['fire', 'frost', 'wind', 'growth', 'explosion', 'singularity', 'tornado'].indexOf(cast.key) % 6, t(), 0.3, true);
+        if (keyWas && cast.key !== keyWas) seal(['fire', 'frost', 'wind', 'growth', 'explosion', 'singularity', 'tornado', 'time'].indexOf(cast.key) % 6, t(), 0.3, true);
         keyWas = cast.key;
         if (cast.key === 'fire' && cast.holding) flameFeed(cast.charge); else if (flame) { flame.end(0.12); flame = null; }
         if (cast.key === 'wind' && cast.holding) drawnFeed(cast.charge); else if (drawn) { drawn.end(0.12); drawn = null; }

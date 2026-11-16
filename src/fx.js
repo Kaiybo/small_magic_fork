@@ -88,6 +88,8 @@ const SOFT = AIR + /* glsl */ `
 class Pool {
   constructor(cap, light) {
     this.cap = cap; this.n = 0;
+    // (for the spell of time: a clock of its own, and those that have gone out, the last first)
+    this.now = 0; this.grave = [];
     const f = (k) => new Float32Array(cap * k);
     Object.assign(this, { p: f(3), v: f(3), life: f(1), max: f(1), size: f(2), col: f(4), kind: f(1), seed: f(1), rot: f(2), drag: f(1), grav: f(1), wind: f(1) });
     const g = new THREE.InstancedBufferGeometry();
@@ -121,9 +123,22 @@ class Pool {
 
   update(dt, wx, wz, att) {
     const { p, v, life, max, size, col, kind, seed, rot, drag, grav, wind } = this, A = this.iA.array, B = this.iB.array, C = this.iC.array, D = this.iD.array;
+    // (time wound back: those that had gone out come back when the clock is run back past when they did, where they ended)
+    this.now += dt;
+    if (dt < 0) while (this.grave.length && this.grave[this.grave.length - 1].t > this.now && this.n < this.cap) {
+      const o = this.grave.pop(), i = this.n++;
+      p.set(o.p, i * 3); v.set(o.v, i * 3); size.set(o.size, i * 2); col.set(o.col, i * 4); rot.set(o.rot, i * 2);
+      max[i] = o.max; life[i] = o.max - 1e-3 - dt; kind[i] = o.kind; seed[i] = o.seed; drag[i] = o.drag; grav[i] = o.grav; wind[i] = o.wind;
+    }
     for (let i = 0; i < this.n;) {
       life[i] += dt;
-      if (life[i] >= max[i]) {
+      // (time wound back: one that goes back past its beginning is gone, as one that reaches its end is)
+      if (life[i] >= max[i] || life[i] < 0) {
+        if (dt > 0 && life[i] >= max[i]) {
+          if (this.grave.length > 14000) this.grave.splice(0, 4000);
+          const a3 = i * 3;
+          this.grave.push({ t: this.now, p: [p[a3], p[a3 + 1], p[a3 + 2]], v: [v[a3], v[a3 + 1], v[a3 + 2]], size: [size[i * 2], size[i * 2 + 1]], col: [col[i * 4], col[i * 4 + 1], col[i * 4 + 2], col[i * 4 + 3]], rot: [rot[i * 2], rot[i * 2 + 1]], max: max[i], kind: kind[i], seed: seed[i], drag: drag[i], grav: grav[i], wind: wind[i] });
+        }
         // (the last one takes its place)
         const j = --this.n;
         if (i !== j) {
@@ -132,7 +147,7 @@ class Pool {
         }
         continue;
       }
-      const k = Math.exp(-drag[i] * dt), a = i * 3;
+      const k = dt < 0 ? 1 : Math.exp(-drag[i] * dt), a = i * 3;
       if (att && att.vortex) {
         // a whirlwind: within reach of it they are taken round it, out to its wall, and up
         const h = (p[a + 1] - att.y) / att.H;

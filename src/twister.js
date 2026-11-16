@@ -290,6 +290,17 @@ export function createTwister({ air, world, fx, fire, ruin, scene }) {
     release() { if (phase !== 'idle' && phase !== 'lift') phase = 'lift'; },
     warm(p) { warm = 3; base.copy(p); },
 
+    /** For the spell of time: all that it is, to be written down; and put back as it was. */
+    memory() { return { phase, down, grown, cloudOn, life, since, struck: struck === Infinity ? -1 : struck, written, fireLevel, frostLevel, spout, dark, shake, flash, nextFlash, flashes, lit, white, mark, ringing, seed, bx: base.x, by: base.y, bz: base.z, wx: want.x, wy: want.y, wz: want.z, vx: vel.x, vy: vel.y, lx: lean.x, ly: lean.y, hx: hit.x, hz: hit.z }; },
+    recall(o) {
+      ({ phase, down, grown, cloudOn, life, since, written, fireLevel, frostLevel, spout, dark, shake, flash, nextFlash, flashes, lit, white, mark, ringing, seed } = o);
+      struck = o.struck < 0 ? Infinity : o.struck;
+      base.set(o.bx, o.by, o.bz); want.set(o.wx, o.wy, o.wz); vel.set(o.vx, o.vy); lean.set(o.lx, o.ly); hit.x = o.hx; hit.z = o.hz;
+      place();
+      funnel.visible = down > 0.01; cloud.visible = cloudOn > 0.003;
+      if (phase === 'idle' || phase === 'gather') { U.uTwist.value.w = 0; if (fx.attract === vortex) fx.attract = null; }
+      if (phase === 'idle') bolt.visible = false;
+    },
     update(dt, realDt, eye) {
       shake = 0; light.power = 0;
       if (warm > 0) {

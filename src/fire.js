@@ -75,6 +75,8 @@ export function createFire({ world, air, fx, flames }) {
     /** How much fire there is near the eye, 0 to 1: the page is seen warmer for it. */
     get glare() { return glare; },
     /** Sets light to the ground within r of a place. Says whether anything caught. */
+    /** For the spell of time: what is burning, how hot, and what there is left to burn. */
+    memory: { heat, fuel, reach, active },
     ignite(x, z, r, far = 1) { let any = false; each(x, z, r, (k, d) => { if (light(k, 0.55 - 0.45 * (d / r), far)) any = true; }); if (any) S.touch(); return any; },
     /** Puts out what is burning within r of a place. Says how much there was. */
     quench(x, z, r) { let n = 0; each(x, z, r, (k) => { if (heat[k] > 0) { heat[k] = 0; data[k * 4 + 2] = 0; active.delete(k); n++; } }); if (n) S.touch(); return n; },

@@ -102,6 +102,10 @@ export function plan(gnd, trees = [], parts = []) {
       for (let i = 1; i < n; i++) for (const e of [-1, 1]) span('timber', cut(k), e * (h + 0.3 - 0.4 * i) - 0.08, z0 + 0.4 * i, cut(k + 1), e * (h + 0.3 - 0.4 * i) + 0.08, z0 + 0.4 * i + 0.16, { role: 'purlin' });
       span('timber', cut(k), -0.08, z0 + 0.4 * n, cut(k + 1), 0.08, z0 + 0.4 * n + 0.16, { role: 'purlin' });
     }
+    // Between the top of each side wall and the underside of the roof there is more than half a metre (the roof
+    // rides on purlins that stand on the gables' steps), and the sky was seen through it under the eaves. It is
+    // closed: a low run of wall on the plate, on the wall's outer face, clear of the lowest purlin behind it.
+    { const m = Math.max(1, Math.round((a1 - a0) / 1.2)); for (const e of [-1, 1]) for (let k = 0; k < m; k++) span(mat, a0 + 0.1 + ((a1 - a0 - 0.2) * k) / m, e > 0 ? h : -(h + 0.1), z0, a0 + 0.1 + ((a1 - a0 - 0.2) * (k + 1)) / m, e > 0 ? h + 0.1 : -h, z0 + 0.42, { role: mat === 'plaster' ? 'gable' : 'cladding' }); }
     // the roof: slabs of tile laid on the slope, each nailed to the purlins under it
     const c0 = z0 + h + 0.58, t = 0.1, eave = h + 0.55, top = 0.06, rows = Math.max(1, Math.round(((eave - top) * Math.SQRT2) / 1.4)), dc = (eave - top) / rows;
     const r0 = a0 - over, r1 = stop ?? a1 + over, cols = Math.max(1, Math.round((r1 - r0) / 1.3)), da = (r1 - r0) / cols, tops = [];

@@ -20,20 +20,21 @@ export const SPELLS = [
   { key: 'explosion', name: 'Explosion', colour: '#ff4a1c', pour: false, sides: 8 },
   { key: 'singularity', name: 'Singularity', colour: '#a06bff', pour: false, sides: 7 },
   { key: 'tornado', name: 'Tornado', colour: '#8fe0e4', pour: false, sides: 9 },
+  { key: 'time', name: 'Time', colour: '#ffd98a', pour: false, sides: 12 },
 ];
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
-export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, camera, walker, dom, onSelect }) {
+export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, time, camera, walker, dom, onSelect }) {
   const U = air.uniforms, rnd = fx.rnd, cols = SPELLS.map((s) => new THREE.Color(s.colour));
   const dir = V(0, 0, -1), tip = V(0, 0, 0), tmp = V(0, 0, 0), flat = V(0, 0, 0);
   const bolts = [], gusts = [], flash = { x: 0, y: -999, z: 0, power: 0, r: 1, c: [1, 1, 1] }, shock = { x: 0, z: 0, r: 1, power: 0 };
   let selected = 0, down = false, hold = 0, sealPower = 0, cooldown = 0, kick = 0, beamPower = 0, beamKind = 'frost', channel = false, tether = false, leash = false;
   const beamTo = V(0, 0, -1);
-  const select = (i) => { if (channel) { channel = false; blast.cancel(); } if (tether) { tether = false; hole.release(); } if (leash) { leash = false; twister.release(); } selected = ((i % SPELLS.length) + SPELLS.length) % SPELLS.length; hold = 0; onSelect?.(selected); };
+  const select = (i) => { if (time && time.phase !== 'idle' && ((i % SPELLS.length) + SPELLS.length) % SPELLS.length !== selected) time.end(); if (channel) { channel = false; blast.cancel(); } if (tether) { tether = false; hole.release(); } if (leash) { leash = false; twister.release(); } selected = ((i % SPELLS.length) + SPELLS.length) % SPELLS.length; hold = 0; onSelect?.(selected); };
   if (dom) {
     dom.addEventListener('mousedown', (e) => { if (e.button === 0 && document.pointerLockElement === dom) down = true; });
     addEventListener('mouseup', (e) => { if (e.button === 0) down = false; });
-    addEventListener('keydown', (e) => { const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(e.code); if (n >= 0) select(n); });
+    addEventListener('keydown', (e) => { const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'].indexOf(e.code); if (n >= 0) select(n); });
     dom.addEventListener('wheel', (e) => select(selected + Math.sign(e.deltaY)));
   }
   let lit = false;
@@ -114,7 +115,15 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
       if (down && cooldown <= 0) hold += dt;
       const charge = Math.min(1, Math.max(0, (hold - 0.25) / 1.1));
 
-      if (spell.key === 'tornado') {
+      if (spell.key === 'time') {
+        // Time: pressed it stops, held it is wound back, pressed again it is let go (time.js)
+        time?.hold(down, realDt, walker.feet, tip);
+        // (a bolt or a gust that was on its way when time was wound back is unmade)
+        if (time?.phase === 'back') { bolts.length = 0; gusts.length = 0; }
+        hold = 0;
+        // (the seal another spell left on the ground would stand there for as long as time did: it goes out)
+        if (time && time.phase !== 'idle') { power = 1.6 + 0.5 * time.back; circle = 1; sealPower = Math.max(0, sealPower - realDt * 2.5); }
+      } else if (spell.key === 'tornado') {
         if (down && cooldown <= 0 && (leash || !twister.busy)) {
           // where the staff points on the ground: it is called down there, and afterwards led toward there
           flat.set(dir.x, 0, dir.z).normalize();

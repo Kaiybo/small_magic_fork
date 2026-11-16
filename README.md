@@ -5,9 +5,10 @@ engine: three.js
 
 # Small Magic
 
-First-person staff magic in a painted meadow. Seven spells, from a fire bolt to a tornado and a black hole, and a
-hamlet whose buildings and trees really come apart. The whole world is drawn by code: there are no models or textures.
-Only the seven spell medallions on screen and the cover are painted pictures.
+First-person staff magic in a painted meadow. Eight spells, from a fire bolt to a tornado, a black hole and the
+stopping and winding back of time, and a hamlet whose buildings and trees really come apart. The whole world is drawn
+by code: there are no models or textures. Only the eight spell medallions on screen and the cover are painted
+pictures.
 
 ![The explosion being gathered over the keep](docs/rune-circles.jpg)
 
@@ -17,12 +18,14 @@ Only the seven spell medallions on screen and the cover are painted pictures.
 | --- | --- | --- |
 | Move, look | WASD, mouse | left stick, right stick |
 | Cast (hold for more) | left button | right trigger |
-| Change spell | 1 to 7, or the wheel | shoulders |
+| Change spell | 1 to 8, or the wheel | shoulders |
 | Sprint, jump | Shift, Space | press the left stick, bottom button |
 | Pause | P | Start |
 
 Fire and wind are gathered while held and thrown when let go. Frost and growth pour for as long as they are held.
 The explosion is held until it goes; the singularity stays open while held; the tornado follows where you aim.
+Time: a press stops everything where it is (you walk on); held, time winds back and what was broken mends; a press
+lets it go again from there.
 M turns the sound on and off.
 
 ## For agents: read this before changing or publishing it
@@ -64,10 +67,11 @@ Node 20 or later. `dist/` is what is published: `index.html` at its top, every p
 | `src/main.js` | the page: loading, the one clock, pause, what is drawn each frame |
 | `src/meadow/world.js`, `src/structures.js` | the meadow, its trees, and the hamlet built piece by piece |
 | `src/spells.js` | casting; `blast.js`, `hole.js`, `twister.js` are the explosion, the singularity and the tornado |
-| `src/fire.js`, `src/flames.js`, `src/fx.js` | fire that spreads, its flames, and every particle |
-| `src/ruin.js`, `src/physics/`, `vendor/three-avbd` | destruction: what breaks, and the engine that works it out |
+| `src/time.js` | the spell of time: what is written down as the world runs, and how it is put back |
+| `src/fire.js`, `src/flames.js`, `src/billows.js`, `src/fx.js` | fire that spreads, its flames, an explosion's billows, and every particle |
+| `src/ruin.js`, `src/physics/`, `vendor/three-avbd` | destruction: what breaks, the engine that works it out, and what rests until it is touched |
 | `src/sound.js` | all sound: spells, fire, footsteps, the place, and how it answers what is done to it |
-| `src/staff.js`, `src/sigil.js`, `src/page.js` | the staff, the rune circles, and the finishing pass over the picture |
+| `src/staff.js`, `src/sigil.js`, `src/page.js`, `src/hud.js` | the staff, the rune circles, the finishing pass over the picture, and the spell bar |
 
 Address flags, for looking at one thing: `?bare` (no recordings), `?nosound`, `?noruin` (nothing to break),
 `?shot` (nothing drawn over the picture), `?capture` (no clock: `window.lab.step(dt, n)` advances it).
@@ -82,6 +86,8 @@ All run the built page in a headless, muted browser that never takes the mouse (
 | `tools/hear.mjs` | writes down what would be heard, with no sound card: a WAV, a picture of it, loudness by the second |
 | `tools/gaps.mjs` | plays in real time and reports any frame slower than 30 ms, and any error |
 | `tools/screens.mjs` | a still of each screen: loading, title, playing, paused |
+| `tools/scene.mjs` | plays a list of casts and writes down every change of state (what fell, what broke): for checking a sequence, above all time wound back and let go. Needs `npm run serve` |
+| `tools/firebench.mjs` | keeps one patch alight and takes stills from 45 m to inside it: where fire is judged. Needs `npm run serve` |
 | `tools/sounds.mjs` | the recordings: `fetch`, `check`, `cut`, `list` |
 
 ## Licence

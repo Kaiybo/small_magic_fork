@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { AIR } from './air.js';
 import { createBeam } from './beam.js';
 import { SIGIL } from './sigil.js';
+import { createBillows } from './billows.js';
 
 export const HEIGHTS = [3.5, 7.5, 11.5, 16, 21, 27];
 const RADII = [9, 4.8, 7.2, 3.8, 11.5, 3], SIDES = [3, 4, 6, 5, 8, 3], TOP = HEIGHTS[HEIGHTS.length - 1];
@@ -138,12 +139,14 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
             if (A > 0.985) break;
           }
           if (A < 0.004) discard;
-          gl_FragColor = vec4(col, A) * uBall.w;
+          gl_FragColor = vec4(col, A) * uBall.w * 0.5;
         }`,
     }),
   );
   ball.visible = false; ball.frustumCulled = false; ball.renderOrder = 5;
   scene.add(ball);
+  // (its body, seen from any distance and from inside it: billows.js. The glow above is the light within them.)
+  const billows = createBillows(air, scene);
 
   const C = new THREE.Vector3(), top = new THREE.Vector3(), at = new THREE.Vector3();
   const pending = [], light = { x: 0, y: -999, z: 0, r: 1, c: [1, 1, 1], power: 0 };
@@ -199,7 +202,7 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
     /** Its light on what is round it. */
     light,
     /** Begun, over a place. */
-    begin(target) { phase = 'gather'; charge = 0; C.copy(target); ball.visible = false; U.uShock.value.w = 0; pending.length = 0; },
+    begin(target) { phase = 'gather'; charge = 0; C.copy(target); ball.visible = false; billows.hide(); U.uShock.value.w = 0; pending.length = 0; },
     /** Gathered a little more. Says when it is ready. */
     gather(dt) { if (phase !== 'gather') return false; charge = Math.min(1, charge + dt / WINDUP); return charge >= 1; },
     /** Let go before it was ready. */
@@ -209,6 +212,20 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
     /** Draws every part of it once, small and faint, so that the card has built them before they are needed. */
     warm(p) { warm = 3; C.copy(p); },
 
+    /** Time is wound back by so much: the fireball goes back into the point it came from. */
+    rewind(by) {
+      if (phase !== 'boom') return;
+      age -= by; real = 9;
+      if (age <= 0.03) { phase = 'idle'; age = 0; ball.visible = false; billows.hide(); U.uShock.value.w = 0; U.uPush.value[2].w = 0; blaze = 0; shake = 0; white = 0; dark = 0; shockP = 0; light.power = 0; }
+    },
+    /** For the spell of time: all that it is, to be written down; and put back as it was. */
+    memory() { return { phase, charge, since, real, age, dark, white, ink, shake, pace, shockR, shockP, blaze, cx: C.x, cy: C.y, cz: C.z }; },
+    recall(o) {
+      ({ phase, charge, since, real, age, dark, white, ink, shake, pace, shockR, shockP, blaze } = o);
+      C.set(o.cx, o.cy, o.cz);
+      if (phase !== 'boom') { ball.visible = false; billows.hide(); }
+      if (phase === 'idle') { U.uShock.value.w = 0; U.uPush.value[2].w = 0; light.power = 0; discs.forEach((m) => (m.visible = false)); wall.visible = false; }
+    },
     update(dt, realDt, eye) {
       pace = 1; ink = 0; shake = 0; light.power = 0; blaze = 0;
       const far = Math.max(0, 1 - Math.hypot(C.x - eye.x, C.z - eye.z) / 110), now = U.uNow.value;
@@ -217,10 +234,10 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
         warm--;
         discs.forEach((m, i) => { m.visible = true; m.position.set(C.x + i * 0.2, C.y + 0.3, C.z); m.scale.setScalar(0.2); m.material.uniforms.uOn.value = 0.02; m.material.uniforms.uWritten.value = 1; });
         wall.visible = true; wall.position.copy(C); wall.scale.set(0.2, 0.2, 0.2); wall.material.uniforms.uOn.value = 0.02;
-        ball.visible = true; ballU.uC.value.copy(C); ballU.uBall.value.set(0.25, 0.2, 1.5, 0.03); ballU.uNear.value = 0;
+        ball.visible = true; ballU.uC.value.copy(C); ballU.uBall.value.set(0.25, 0.2, 1.5, 0.03); ballU.uNear.value = 0; billows.set(C, 0.25, 0.2, 1.5);
         pillar.warm(C, at.copy(C).setY(C.y + 0.5));
         pillar.set(C, at, 0, 0.02, 0.02, [1, 1, 1], [1, 1, 1], 0);
-        if (warm === 0) { discs.forEach((m) => (m.visible = false)); ball.visible = false; wall.visible = false; }
+        if (warm === 0) { discs.forEach((m) => (m.visible = false)); ball.visible = false; billows.hide(); wall.visible = false; }
         return;
       }
       if (phase === 'fade') { charge -= dt * 2.5; if (charge <= 0) { charge = 0; phase = 'idle'; } }
@@ -280,6 +297,7 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
         if (real < 0.14) { pace = 0.04; ink = real < 0.07 ? 1 : -1; white = 1; } else { pace = 1 - 0.96 * Math.exp(-(real - 0.14) * 5); white = Math.exp(-(real - 0.14) * 7); }
         const R = 2 + 12 * (1 - Math.exp(-age * 3.5)) + 0.9 * age, H = R * 0.45 + 3.6 * Math.max(age - 0.35, 0) ** 1.15;
         ballU.uC.value.copy(C); ballU.uBall.value.set(R, H, age, age < 6 ? 1 : Math.max(0, 1 - (age - 6) / 4));
+        if (age < 11.5) billows.set(C, R, H, age); else billows.hide();
         ballU.uNear.value = Math.max(0, Math.min(R * 0.9, Math.hypot(C.x - eye.x, C.z - eye.z) - 3));
         ball.visible = age < 10;
         discs.forEach((m) => (m.visible = false)); wall.visible = false;
