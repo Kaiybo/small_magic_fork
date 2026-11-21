@@ -14,8 +14,10 @@
 // And they move as wizards might: a jump goes as high as it is held, and there is a second to be had in the air.
 // Height takes him out of what lies on the ground (frost, and all but the middle of an
 // explosion), at the price of being easy to see coming down.
-// Nothing here knows which wizard is a person: one is told what to do by the keys, the other by `mind` below (and,
-// one day, by another player far away).
+// One wizard is told what to do by the keys. The other is told by `mind` below, or is another player's, far away
+// (`online`): then each page runs its own wizard and says what he does, and shows the other's as it is told. What is
+// thrown is flown on both pages, and whoever it reaches is the one who says what it did to them: so what you see
+// coming at you is what you can get out of the way of. Rounds begin and end by the room's clock, the same for both.
 import * as THREE from 'three';
 import { SIGIL } from './sigil.js';
 import { createDuelHud } from './duel-hud.js';
@@ -67,13 +69,15 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     who, figure, hp: Rl.health, feet: V(), vel: V(), yaw: 0, grounded: true, lift: 0, rise: 0,
     aim: V(0, 0, 1), tip: V(), chest: V(),
     wait: { bolt: 0, blast: 0, dash: 0, ward: 0, frost: 0 },
-    gather: -1, circle: V(), ward: -1, dash: 0, dashWay: [0, 0], dashUp: 0, dashFar: 7.5, dashes: 1, vy: 0, kick: 0, struck: 0, dead: false, hold: -1, frost: -1, cold: V(), chilled: 0, since: 9, sealed: 0, warded: false,
+    gather: -1, circle: V(), ward: -1, dash: 0, dashWay: [0, 0], dashUp: 0, dashFar: 7.5, dashes: 1, vy: 0, kick: 0, struck: 0, dead: false, hold: -1, frost: -1, cold: V(), chilled: 0, since: 9, sealed: 0, warded: false, remote: false,
     wants: { bolt: false, ward: false, blast: false, frost: false, dash: false, up: false, at: V(), on: V(), way: [0, 0] },
   });
   const you = wizardOf('you', me), foe = wizardOf('foe', other), both = [you, foe];
   you.against = foe; foe.against = you;
   const bolts = [];
-  const game = { phase: 'ready', t: 0, round: 1, won: { you: 0, foe: 0 }, said: '', shake: 0, white: 0, hurt: 0, hitMark: 0, heard: [] };
+  const game = { phase: 'ready', t: 0, round: 1, won: { you: 0, foe: 0 }, said: '', shake: 0, white: 0, hurt: 0, hitMark: 0, heard: [], rival: null };
+  // (the other player, when there is one: how to tell them things, the room's clock, and what they last said of themselves)
+  let net = null, clock = 0, boltN = 0, stateN = 0, bitUntil = 0, frostOwed = 0, frostSaid = 0, stateSaid = 0;
   // (what tells you a spell has landed; kept, too, for whoever checks it without ears)
   const tell = (what, hard = 0) => { game.heard.push(`${what}${hard ? ` ${hard.toFixed(2)}` : ''}`); if (game.heard.length > 60) game.heard.shift(); sound?.cue(what, { hard }); };
   let biting = false, bit = false;
@@ -152,10 +156,11 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     const far = b.p.distanceTo(camera.position);
     game.shake = Math.max(game.shake, (0.25 + 0.6 * b.big) * (1 - ramp(far, 4, 30)));
     for (const w of both) {
-      if (w.dead) continue;
+      // (another player's wizard: theirs to say)
+      if (w.dead || w.remote) continue;
       const d = w === on ? 0 : Math.hypot(w.feet.x - b.p.x, w.chest.y - 0.4 - b.p.y, w.feet.z - b.p.z);
       if (d > wide) continue;
-      if (w.ward >= 0) { sparks(w.chest, [0.7, 0.9, 1], 18, 4); if (b.by === you && w === foe || w === you) tell('blocked'); if (b.by === you && w === foe) hud.word('Warded', w.chest); continue; }
+      if (w.ward >= 0) { sparks(w.chest, [0.7, 0.9, 1], 18, 4); if (b.by === you && w === foe || w === you) tell('blocked'); if (b.by === you && w === foe) hud.word('Warded', w.chest); if (net && w === you && b.by === foe) net.send({ k: 'w' }); continue; }
       hurt(w, most * lerp(1, F.edge, d / wide) * (w === b.by ? F.self : 1), false, b.by);
     }
   }
@@ -163,8 +168,17 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
 
   // --- what a wizard may do, and what becomes of it ---
   function hurt(w, by, quiet = false, from = null, kind = 'fire') {
-    if (w.dead || game.phase !== 'fight') return;
-    w.hp = Math.max(0, w.hp - by);
+    // (another player's wizard: theirs to say, and they will)
+    if (w.dead || w.remote || game.phase !== 'fight') return;
+    harm(w, by, quiet, from, kind, Math.max(0, w.hp - by));
+    if (!net) return;
+    // (said to the other player: a blow at once; cold, which comes every frame, a few times a second)
+    if (quiet && !w.dead) { frostOwed += by; return; }
+    net.send({ k: 'h', a: by, kind, q: 0, hp: w.hp, mine: from === foe ? 1 : 0, dead: w.dead ? 1 : 0, t: net.now() });
+  }
+  /** What becomes of a wizard who has taken so much: on the page that judged it, and on the other when it is told. */
+  function harm(w, by, quiet, from, kind, hp, when = null) {
+    w.hp = hp;
     // (quiet: it wears him down without staggering him or breaking what he is doing, as cold does)
     if (w.hp <= 0) quiet = false;
     if (!quiet) { w.struck++; if (w === you) game.hurt = 1; else game.hitMark = 1; }
@@ -179,7 +193,13 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     if (!quiet && w.gather >= 0) { w.gather = -1; w.wait.blast = Rl.blast.broken; sparks(w.circle, [1, 0.5, 0.2], 30, 4); }
     // (and fire being held is lost)
     if (!quiet && w.hold >= 0) { w.hold = -1; w.wait.bolt = Rl.fire.broken; }
-    if (w.hp <= 0) { w.dead = true; w.ward = -1; game.phase = 'over'; game.t = 0; game.won[w.against.who]++; }
+    if (w.hp <= 0) {
+      w.dead = true; w.ward = -1; game.won[w.against.who]++;
+      // (the round is over from the moment he fell, by the room's clock: the same moment on both pages)
+      const at = when ?? net?.now() ?? 0;
+      if (net) net.overAt = game.phase === 'over' ? Math.min(net.overAt, at) : at;
+      game.phase = 'over'; game.t = 0;
+    }
   }
   /** How big fire held for so long is, 0 to 1. */
   const bigness = (held) => clamp((held - Rl.fire.free) / Rl.fire.full, 0, 1);
@@ -188,16 +208,19 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     // (thrown a little high, by as much as it will fall on the way: it comes down where it was aimed)
     const v = V().subVectors(w.wants.at, w.tip), far = v.length();
     v.normalize().multiplyScalar(speed); v.y += (far / speed) * F.fall * 0.5;
-    bolts.push({ p: w.tip.clone(), v, by: w, life: 0, back: false, big, to: w.wants.at.clone(), wide: lerp(F.wide[0], F.wide[1], big) });
+    const b = { id: `${net ? net.side : 0}:${++boltN}`, p: w.tip.clone(), v, by: w, life: 0, back: false, big, to: w.wants.at.clone(), wide: lerp(F.wide[0], F.wide[1], big) };
+    bolts.push(b);
     w.hold = -1; w.wait.bolt = F.every; w.kick = 0.6 + 0.9 * big;
     sparks(w.tip, [1, 0.6, 0.15], 14, 3, [0.03, 0.01]);
     sound?.cue('fireThrow', { charge: big });
+    if (net && w === you) net.send({ k: 'f', id: b.id, p: b.p.toArray(), v: v.toArray(), big, to: b.to.toArray(), t: net.now() });
   }
   function goOff(w) {
     const at = w.circle, B = Rl.blast;
+    if (net && w === you) net.send({ k: 'B', at: at.toArray() });
     for (const o of both) {
       const d = Math.hypot(o.feet.x - at.x, o.feet.z - at.z, Math.max(0, o.feet.y - at.y) * B.tall);
-      if (d > B.radius || o.dead) continue;
+      if (d > B.radius || o.dead || o.remote) continue;
       hurt(o, lerp(B.damage, B.edge, d / B.radius) * (o === w ? B.self : 1), false, w, 'blast');
       // (and thrown back from it)
       const k = B.throw * (1 - 0.5 * d / B.radius) / (d || 1);
@@ -212,9 +235,44 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     w.gather = -1; w.wait.blast = B.every; w.kick = 1.6;
   }
   function act(w, dt) {
-    const want = w.wants, B = Rl.blast, fight = game.phase === 'fight' && !w.dead;
+    const want = w.wants, B = Rl.blast, fight = game.phase === 'fight' && !w.dead, Fr = Rl.frost;
+    w.kick = Math.max(0, w.kick - dt * 5);
+    if (!w.remote) decide(w, dt, want, B, fight, Fr);
+    // What is seen of it, whoever decided it.
+    // (fire held: it grows at the staff)
+    if (w.hold >= 0) {
+      const big = bigness(w.hold), n = (24 + 50 * big) * dt;
+      for (let q = Math.floor(n) + (R() < n % 1 ? 1 : 0); q > 0; q--) fx.spawn({ kind: 0, x: w.tip.x + rnd(0.05), y: w.tip.y - 0.03, z: w.tip.z + rnd(0.05), vx: rnd(0.12), vy: 0.2 + 0.3 * R(), vz: rnd(0.12), life: 0.2 + 0.18 * R(), size: [0.05 + 0.1 * big, 0.09 + 0.14 * big], colour: FIRE[w.who] });
+    }
+    // (frost poured: whoever of this page's own stands in it is chilled and worn down; the stream of it, and where it lands)
+    if (w.frost >= 0) {
+      for (const o of both) if (o !== w && !o.remote && !o.dead && o.ward < 0 && Math.hypot(o.feet.x - w.cold.x, o.feet.z - w.cold.z) < Fr.wide && o.feet.y - world.ground(o.feet.x, o.feet.z) < Fr.high) { o.chilled = Fr.chill; hurt(o, Fr.damage * dt, true, w, 'frost'); if (w === you && !o.dead) { biting = true; game.hitMark = 0.7; } }
+      world.mark(w.cold.x, w.cold.z, Fr.wide, 1, 0.9 * dt);
+      // (cold streams from the staff to the place in lines that show against anything, with ice in it, and rolls out where it lands)
+      lead.set(w.cold.x, w.cold.y + 0.3, w.cold.z).sub(w.tip);
+      const run = lead.length(), n = 200 * dt; lead.normalize();
+      for (let q = Math.floor(n) + (R() < n % 1 ? 1 : 0); q > 0; q--) {
+        const sp = 16 + 6 * R(), wide = sp * 0.055, pick = R(), life = Math.min(1.1, run / sp), vx = lead.x * sp + rnd(wide), vy = lead.y * sp + rnd(wide), vz = lead.z * sp + rnd(wide);
+        if (pick < 0.36) fx.spawn({ kind: 1, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life, size: [0.03, 0.06], colour: R() < 0.5 ? [0.3, 0.72, 1] : [0.75, 0.95, 1] });
+        else if (pick < 0.6) fx.spawn({ kind: 3, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx: vx * 0.95, vy: vy * 0.95, vz: vz * 0.95, life, size: [0.05, 0.11], colour: [0.85, 0.97, 1], drag: 0.1 });
+        else if (pick < 0.8) fx.spawn({ kind: 6, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life, size: [0.12, 0.75], colour: [0.25, 0.65, 1], alpha: 0.2 });
+        else fx.spawn({ kind: 2, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life: Math.min(0.9, run / sp), size: [0.07, 0.8], colour: [0.42, 0.66, 1], alpha: 0.3, drag: 0.2 });
+      }
+      const m = 26 * dt;
+      for (let q = Math.floor(m) + (R() < m % 1 ? 1 : 0); q > 0; q--) { const a = R() * 6.283, r = Fr.wide * Math.sqrt(R()); fx.spawn({ kind: 2, x: w.cold.x + Math.cos(a) * r, y: w.cold.y + 0.3, z: w.cold.z + Math.sin(a) * r, vx: Math.cos(a) * 1.2, vy: 0.3 + 0.4 * R(), vz: Math.sin(a) * 1.2, life: 0.9 + 0.6 * R(), size: [0.5, 1.7], colour: [0.82, 0.93, 1], alpha: 0.32, drag: 1 }); }
+      light(w.cold.x, w.cold.y + 0.8, w.cold.z, Fr.wide * 2.2, [0.5, 1.2, 2.2], 0.6);
+    }
+  }
+  /** A gust takes him: where he left, a ring of runes and the grass's leaves thrown up. */
+  function gustFrom(w) {
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; fx.spawn({ kind: 7, x: w.feet.x + Math.cos(a) * 0.7, y: w.feet.y + 0.25, z: w.feet.z + Math.sin(a) * 0.7, vx: Math.cos(a) * 1.5, vy: 0.8, vz: Math.sin(a) * 1.5, life: 0.5, size: [0.2, 0.3], colour: GUST[w.who] }); }
+    for (let i = 0; i < 14; i++) fx.spawn({ kind: 4, x: w.feet.x + rnd(0.5), y: w.feet.y + 0.2, z: w.feet.z + rnd(0.5), vx: -w.dashWay[0] * 3 + rnd(2), vy: 2 + 2 * R(), vz: -w.dashWay[1] * 3 + rnd(2), life: 0.9 + 0.6 * R(), size: [0.07, 0.07], colour: [0.36, 0.7, 0.24], grav: -6, drag: 1, spin: rnd(8) });
+    sound?.cue('windThrow', { charge: 0 });
+  }
+  /** What a wizard of this page's own does with what is asked of him. */
+  function decide(w, dt, want, B, fight, Fr) {
     for (const k of Object.keys(w.wait)) w.wait[k] = Math.max(0, w.wait[k] - dt);
-    w.kick = Math.max(0, w.kick - dt * 5); w.chilled = Math.max(0, w.chilled - dt);
+    w.chilled = Math.max(0, w.chilled - dt);
     // (a dash spent comes back after a while, one at a time)
     if (w.dashes < Rl.dash.charges && w.wait.dash <= 0) { w.dashes++; if (w.dashes < Rl.dash.charges) w.wait.dash = Rl.dash.every; }
     // the ward: up while it is asked for, for so long at most
@@ -233,15 +291,11 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     // fire: held for as long as it is asked for, growing, and thrown when it is let go
     if (w.hold >= 0) {
       if (!fight || w.ward >= 0 || w.gather >= 0) w.hold = -1;
-      else if (want.bolt) {
-        w.hold += dt;
-        const big = bigness(w.hold), n = (24 + 50 * big) * dt;
-        for (let q = Math.floor(n) + (R() < n % 1 ? 1 : 0); q > 0; q--) fx.spawn({ kind: 0, x: w.tip.x + rnd(0.05), y: w.tip.y - 0.03, z: w.tip.z + rnd(0.05), vx: rnd(0.12), vy: 0.2 + 0.3 * R(), vz: rnd(0.12), life: 0.2 + 0.18 * R(), size: [0.05 + 0.1 * big, 0.09 + 0.14 * big], colour: FIRE[w.who] });
-      } else throwFire(w);
+      else if (want.bolt) w.hold += dt;
+      else throwFire(w);
     } else if (fight && want.bolt && w.wait.bolt <= 0 && w.gather < 0 && w.ward < 0 && w.frost < 0) w.hold = 0;
     // frost: poured for as long as it is asked for and there is breath for it. Where it lands follows the aim, no
-    // faster than it can be swept; whoever else stands there is chilled, and worn down a little.
-    const Fr = Rl.frost;
+    // faster than it can be swept.
     if (w.frost >= 0) {
       if (!fight || !want.frost || w.frost > Fr.lasts || w.ward >= 0 || w.gather >= 0 || w.dash > 0) { w.wait.frost = Fr.every * Math.max(0.35, w.frost / Fr.lasts); w.frost = -1; }
       else {
@@ -249,21 +303,6 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
         reachTo(w, want.on, Fr.reach, to);
         const far = to.sub(w.cold).setY(0).length(), most = Fr.sweep * dt;
         w.cold.addScaledVector(to, far > most ? most / far : 1); w.cold.y = world.ground(w.cold.x, w.cold.z);
-        for (const o of both) if (o !== w && !o.dead && o.ward < 0 && Math.hypot(o.feet.x - w.cold.x, o.feet.z - w.cold.z) < Fr.wide && o.feet.y - world.ground(o.feet.x, o.feet.z) < Fr.high) { o.chilled = Fr.chill; hurt(o, Fr.damage * dt, true, w, 'frost'); if (w === you && !o.dead) { biting = true; game.hitMark = 0.7; } }
-        world.mark(w.cold.x, w.cold.z, Fr.wide, 1, 0.9 * dt);
-        // (cold streams from the staff to the place in lines that show against anything, with ice in it, and rolls out where it lands)
-        lead.set(w.cold.x, w.cold.y + 0.3, w.cold.z).sub(w.tip);
-        const run = lead.length(), n = 200 * dt; lead.normalize();
-        for (let q = Math.floor(n) + (R() < n % 1 ? 1 : 0); q > 0; q--) {
-          const sp = 16 + 6 * R(), wide = sp * 0.055, pick = R(), life = Math.min(1.1, run / sp), vx = lead.x * sp + rnd(wide), vy = lead.y * sp + rnd(wide), vz = lead.z * sp + rnd(wide);
-          if (pick < 0.36) fx.spawn({ kind: 1, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life, size: [0.03, 0.06], colour: R() < 0.5 ? [0.3, 0.72, 1] : [0.75, 0.95, 1] });
-          else if (pick < 0.6) fx.spawn({ kind: 3, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx: vx * 0.95, vy: vy * 0.95, vz: vz * 0.95, life, size: [0.05, 0.11], colour: [0.85, 0.97, 1], drag: 0.1 });
-          else if (pick < 0.8) fx.spawn({ kind: 6, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life, size: [0.12, 0.75], colour: [0.25, 0.65, 1], alpha: 0.2 });
-          else fx.spawn({ kind: 2, x: w.tip.x, y: w.tip.y, z: w.tip.z, vx, vy, vz, life: Math.min(0.9, run / sp), size: [0.07, 0.8], colour: [0.42, 0.66, 1], alpha: 0.3, drag: 0.2 });
-        }
-        const m = 26 * dt;
-        for (let q = Math.floor(m) + (R() < m % 1 ? 1 : 0); q > 0; q--) { const a = R() * 6.283, r = Fr.wide * Math.sqrt(R()); fx.spawn({ kind: 2, x: w.cold.x + Math.cos(a) * r, y: w.cold.y + 0.3, z: w.cold.z + Math.sin(a) * r, vx: Math.cos(a) * 1.2, vy: 0.3 + 0.4 * R(), vz: Math.sin(a) * 1.2, life: 0.9 + 0.6 * R(), size: [0.5, 1.7], colour: [0.82, 0.93, 1], alpha: 0.32, drag: 1 }); }
-        light(w.cold.x, w.cold.y + 0.8, w.cold.z, Fr.wide * 2.2, [0.5, 1.2, 2.2], 0.6);
       }
     } else if (fight && want.frost && w.wait.frost <= 0 && w.ward < 0 && w.gather < 0 && w.hold < 0 && w.dash <= 0) { w.frost = 0; reachTo(w, want.on, Fr.reach, w.cold); }
     // the dash
@@ -273,10 +312,8 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       if (want.up) { w.dashUp = l > 0.1 ? 0.87 : 1; w.dashWay = l > 0.1 ? [x / l * 0.5, z / l * 0.5] : [0, 0]; w.dashFar = Rl.dash.up; }
       else { w.dashUp = 0; w.dashWay = l > 0.1 ? [x / l, z / l] : [Math.sin(w.yaw), Math.cos(w.yaw)]; w.dashFar = Rl.dash.far; }
       w.dash = Rl.dash.takes; w.dashes--; if (w.wait.dash <= 0) w.wait.dash = Rl.dash.every;
-      // (a gust takes him: where he left, a ring of runes and the grass's leaves thrown up)
-      for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; fx.spawn({ kind: 7, x: w.feet.x + Math.cos(a) * 0.7, y: w.feet.y + 0.25, z: w.feet.z + Math.sin(a) * 0.7, vx: Math.cos(a) * 1.5, vy: 0.8, vz: Math.sin(a) * 1.5, life: 0.5, size: [0.2, 0.3], colour: GUST[w.who] }); }
-      for (let i = 0; i < 14; i++) fx.spawn({ kind: 4, x: w.feet.x + rnd(0.5), y: w.feet.y + 0.2, z: w.feet.z + rnd(0.5), vx: -w.dashWay[0] * 3 + rnd(2), vy: 2 + 2 * R(), vz: -w.dashWay[1] * 3 + rnd(2), life: 0.9 + 0.6 * R(), size: [0.07, 0.07], colour: [0.36, 0.7, 0.24], grav: -6, drag: 1, spin: rnd(8) });
-      sound?.cue('windThrow', { charge: 0 });
+      gustFrom(w);
+      if (net && w === you) net.send({ k: 'd', way: w.dashWay, up: w.dashUp, far: w.dashFar });
     }
     want.dash = false; want.blast = false;
   }
@@ -388,7 +425,7 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     addEventListener('mouseup', (e) => { if (e.button === 0) held.bolt = false; if (e.button === 2) held.ward = false; if (e.button === 1) held.blast = false; });
     dom.addEventListener('auxclick', (e) => e.preventDefault());
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('keydown', (e) => { if (e.repeat) return; if (e.code === 'KeyQ') held.blast = true; if (e.code === 'KeyE') held.frost = true; if (e.code === 'KeyT') { if (mind.asleep) mind.asleep = false; else if (mind.calm) { mind.calm = false; mind.asleep = true; } else mind.calm = true; } if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') you.wants.dash = true; });
+    addEventListener('keydown', (e) => { if (e.repeat) return; if (e.code === 'KeyQ') held.blast = true; if (e.code === 'KeyE') held.frost = true; if (e.code === 'KeyT' && !net) { if (mind.asleep) mind.asleep = false; else if (mind.calm) { mind.calm = false; mind.asleep = true; } else mind.calm = true; } if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') you.wants.dash = true; });
     addEventListener('keyup', (e) => { if (e.code === 'KeyQ') held.blast = false; if (e.code === 'KeyE') held.frost = false; });
     addEventListener('blur', () => { held.bolt = held.ward = held.blast = held.frost = false; });
   }
@@ -418,15 +455,69 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
   function stand() {
     bolts.length = 0;
     for (const [i, w] of both.entries()) {
-      const s = spots[i];
+      // (two players: whoever made the room has the nearer end, and each page has its own player as `you`)
+      const s = spots[net ? (i === 0 ? net.side : 1 - net.side) : i];
       Object.assign(w, { hp: Rl.health, dead: false, gather: -1, ward: -1, dash: 0, kick: 0, hold: -1, frost: -1, chilled: 0, dashes: Rl.dash.charges, dashUp: 0, lift: 0, vy: 0, yaw: s.yaw });
       for (const k of Object.keys(w.wait)) w.wait[k] = 0;
       w.vel.set(0, 0, 0); w.feet.set(s.x, world.ground(s.x, s.z), s.z);
     }
-    walker.place(spots[0].x, spots[0].z, spots[0].yaw); walker.pitch = 0.04; walker.hang = false; walker.vel.y = 0;
+    walker.place(you.feet.x, you.feet.z, you.yaw); walker.pitch = 0.04; walker.hang = false; walker.vel.y = 0;
+    if (net) net.last = null;
     mind.bolt = 1.2; mind.holdFor = -1; mind.blast = 4 + 3 * R(); mind.frost = 3 + 3 * R(); mind.plans.clear();
   }
   stand();
+
+  // --- the other player ---
+  // What this page's own wizard is, said many times a second: where, how he moves, and what he is doing with a spell.
+  const r2 = (v) => Math.round(v * 100) / 100;
+  function say() {
+    const w = you;
+    net.send({ k: 's', n: ++stateN, r: game.round, p: [r2(w.feet.x), r2(w.feet.y), r2(w.feet.z)], v: [r2(w.vel.x), r2(w.vel.z)], yaw: r2(w.yaw), g: w.grounded ? 1 : 0, hold: r2(w.hold), gather: r2(w.gather), on: [r2(w.circle.x), r2(w.circle.z)], ward: r2(w.ward), frost: w.frost >= 0 ? 1 : 0, cold: [r2(w.cold.x), r2(w.cold.z)], chill: r2(w.chilled), hp: r2(w.hp) }, false);
+  }
+  /** The other player's wizard, shown as he was last said to be: moved on a little by how he was going, and eased to. */
+  function show(dt) {
+    const w = foe, m = net.last;
+    if (!m || m.r !== game.round) return;
+    const age = Math.min(0.16, (clock - m.at)), tx = m.p[0] + m.v[0] * age, tz = m.p[2] + m.v[1] * age, far = Math.hypot(tx - w.feet.x, tz - w.feet.z);
+    const k = far > 6 ? 1 : 1 - Math.exp(-dt * 18);
+    w.feet.x += (tx - w.feet.x) * k; w.feet.z += (tz - w.feet.z) * k; w.feet.y += (m.p[1] - w.feet.y) * (far > 6 ? 1 : 1 - Math.exp(-dt * 24));
+    w.vel.set(m.v[0], 0, m.v[1]);
+    let turn = m.yaw - w.yaw; turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2; w.yaw += turn * (1 - Math.exp(-dt * 20));
+    w.grounded = m.g === 1;
+    w.hold = m.hold >= 0 ? m.hold + age : -1; w.ward = m.ward >= 0 ? m.ward + age : -1; w.chilled = m.chill;
+    // (his explosion: gathered where he said, until he says it has gone off, or it is plain that it will not)
+    if (m.gather >= 0 && !net.blown) { w.gather = Math.min(0.999, m.gather + age / Rl.blast.gather); w.circle.set(m.on[0], world.ground(m.on[0], m.on[1]), m.on[1]); } else w.gather = -1;
+    if (m.frost) { const cy = world.ground(m.cold[0], m.cold[1]); if (w.frost < 0) w.cold.set(m.cold[0], cy, m.cold[1]); else { const kc = 1 - Math.exp(-dt * 16); w.cold.x += (m.cold[0] - w.cold.x) * kc; w.cold.z += (m.cold[1] - w.cold.z) * kc; w.cold.y = cy; } w.frost = Math.max(0, w.frost) + dt; } else w.frost = -1;
+    if (!w.dead && game.phase === 'fight') w.hp = Math.min(w.hp, m.hp);
+  }
+  /** Something the other player's page has said. */
+  function told(m) {
+    if (!net || !m) return;
+    // (how he is: the newest only, for these may come out of their order, or not at all)
+    if (m.k === 's') { if (net.last && m.r === net.last.r && m.n <= net.last.n) return; m.at = clock; if (m.gather < 0) net.blown = false; net.last = m; return; }
+    const w = foe;
+    if (m.k === 'f') {
+      // his fire: flown here too, from where he threw it, and moved on by as long as the word of it took to come
+      const b = { id: m.id, p: V(...m.p), v: V(...m.v), by: w, life: 0, back: false, big: m.big, to: V(...m.to), wide: lerp(Rl.fire.wide[0], Rl.fire.wide[1], m.big) };
+      for (let late = clamp((net.now() - m.t) / 1000, 0, 0.2); late > 0; late -= 1 / 60) { const step = Math.min(late, 1 / 60); b.v.y -= Rl.fire.fall * step; b.p.addScaledVector(b.v, step); b.life += step; }
+      bolts.push(b); w.kick = 0.6 + 0.9 * m.big;
+      sparks(w.tip, [1, 0.6, 0.15], 14, 3, [0.03, 0.01]); sound?.cue('fireThrow', { charge: m.big });
+    } else if (m.k === 'B') { w.circle.set(...m.at); net.blown = true; goOff(w); }
+    else if (m.k === 'd') { w.dashWay = m.way; w.dashUp = m.up; w.dashFar = m.far; w.dash = Rl.dash.takes; gustFrom(w); }
+    else if (m.k === 'h') {
+      // what a spell did to him, as his page judged it
+      if (w.dead) return;
+      if (m.q) bitUntil = clock + 0.4;
+      harm(w, m.a, Boolean(m.q), m.mine ? you : w, m.kind, m.hp, m.dead ? m.t : null);
+      if (m.q && m.mine) game.hitMark = 0.7;
+    } else if (m.k === 'w') { tell('blocked'); hud.word('Warded', w.chest); }
+    else if (m.k === 't') {
+      // he turned your fire back at you
+      const i = bolts.findIndex((b) => b.id === m.id); if (i >= 0) bolts.splice(i, 1);
+      bolts.push({ id: m.id, p: V(...m.p), v: V(...m.v), by: w, life: 0, back: true, big: m.big, to: V(...m.to), wide: lerp(Rl.fire.wide[0], Rl.fire.wide[1], m.big) });
+      tell('turned'); sparks(w.chest, [0.7, 0.9, 1], 26, 7);
+    }
+  }
 
   // --- what you are shown (duel-hud.js): the lives, what is ready, what was said, and what says a spell has landed ---
   const hud = createDuelHud({ rules: Rl, camera });
@@ -439,6 +530,23 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
   const theirs = { pour: null, target: null, spread: 0, water: false, from: null };
   return {
     you, foe, bolts, game, mind, held, rules: Rl,
+    get net() { return net; },
+    /** Another player takes the other wizard. `link`: { side (0: made the room), send(message, certain), now() the
+     *  room's clock in ms, fightAt: when by that clock the first round begins, rival: their name }. */
+    online(link) {
+      net = { ...link, last: null, overAt: 0, blown: false };
+      foe.remote = true; game.rival = link.rival ?? 'Rival';
+      game.won.you = game.won.foe = 0; game.round = 1; game.phase = 'ready'; game.t = 0; boltN = 0; frostOwed = 0;
+      stand();
+    },
+    /** The other player has gone: the other wizard is his own again. */
+    offline() {
+      if (!net) return;
+      net = null; foe.remote = false; game.rival = null;
+      game.won.you = game.won.foe = 0; game.round = 1; game.phase = 'ready'; game.t = 0;
+      stand();
+    },
+    told,
     get shake() { return game.shake; }, get white() { return game.white; }, cast, theirs,
     /** How much wider the eye is opened: by your own dash. */
     get fov() { return 9 * Math.sin(Math.PI * Math.min(1, you.dash / Rl.dash.takes)); },
@@ -457,9 +565,18 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     /** For whoever plays it without hands: holds a thing down, or lets it go; 'dash' is done at once. */
     press(what, down = true) { if (what === 'dash') you.wants.dash = true; else { held[what] = down; if (what === 'bolt' && down) held.tap = true; } },
     update(dt) {
-      lamps.length = 0; rings.length = 0; biting = false;
+      lamps.length = 0; rings.length = 0; biting = false; clock += dt;
       // the round
       game.t += dt;
+      if (net) {
+        // (two players: it begins and ends by the room's clock, the same on both pages)
+        const now = net.now(), next = net.overAt + 2800;
+        if (game.phase === 'ready' && now >= net.fightAt) { game.phase = 'fight'; game.t = 0; }
+        else if (game.phase === 'over' && now >= next) {
+          if (Math.max(game.won.you, game.won.foe) >= Rl.rounds) { game.phase = 'done'; game.t = 0; } else { game.round++; game.phase = 'ready'; game.t = 0; net.fightAt = next + 1400; stand(); }
+        } else if (game.phase === 'done' && now >= next + 4000) { game.won.you = game.won.foe = 0; game.round = 1; game.phase = 'ready'; game.t = 0; net.fightAt = next + 5400; stand(); }
+        biting = clock < bitUntil;
+      } else
       if (game.phase === 'ready' && game.t > 1.4) { game.phase = 'fight'; game.t = 0; }
       else if (game.phase === 'over' && game.t > 2.8) {
         if (Math.max(game.won.you, game.won.foe) >= Rl.rounds) { game.phase = 'done'; game.t = 0; } else { game.round++; game.phase = 'ready'; game.t = 0; stand(); }
@@ -474,8 +591,7 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       within(walker.feet);
       you.feet.copy(walker.feet); you.vel.set(walker.vel.x, 0, walker.vel.z); you.yaw = walker.yaw; you.grounded = walker.grounded;
       aimYou();
-      const go = think(dt);
-      moveFoe(dt, go);
+      if (foe.remote) show(dt); else moveFoe(dt, think(dt));
       for (const w of both) {
         // (the gust he rides is seen: a ribbon of light and moving air where he has just been)
         if (w.dash > 0) {
@@ -506,20 +622,24 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       for (let i = bolts.length - 1; i >= 0; i--) {
         const b = bolts[i], tint = FIRE[b.by.who];
         was.copy(b.p); b.v.y -= Rl.fire.fall * dt; b.p.addScaledVector(b.v, dt); b.life += dt;
-        let gone = false;
+        let gone = false, quiet = false;
         for (const w of both) {
           if (gone || w === b.by || w.dead) continue;
           low.set(w.feet.x, w.feet.y + Rl.body.low, w.feet.z); high.set(w.feet.x, w.feet.y + Rl.body.high, w.feet.z);
           if (near(was, b.p, low, high) > Rl.body.r + Rl.fire.r + 0.15 * b.big) continue;
+          // (reaching another player's wizard behind his ward: he will say whether it was stopped or sent back)
+          if (w.remote && w.ward >= 0) { sparks(b.p, [0.7, 0.9, 1], 18, 4); gone = true; quiet = true; continue; }
           if (w.ward >= 0 && w.ward <= Rl.ward.sharp) {
             // raised just in time: it is sent back the way it came, faster
             tell('turned'); b.to.copy(b.by.feet); b.v.subVectors(b.by.chest, b.p); const back = b.v.length(), sp = Rl.fire.speed[0] * 1.2; b.v.normalize().multiplyScalar(sp); b.v.y += (back / sp) * Rl.fire.fall * 0.5; b.by = w; b.life = 0; b.back = true;
             sparks(b.p, [0.7, 0.9, 1], 26, 7);
+            if (net && w === you) net.send({ k: 't', id: b.id, p: b.p.toArray(), v: b.v.toArray(), big: b.big, to: b.to.toArray() });
           } else { b.p.copy(c1); land(b, w); gone = true; }
         }
         const floor = Math.max(world.ground(b.p.x, b.p.z), world.water);
         if (!gone && (b.p.y <= floor + 0.1 || b.life > Rl.fire.lasts)) { if (b.p.y < floor) b.p.y = floor; land(b); gone = true; }
         if (!gone) for (const c of world.colliders) { if (c.tree?.down) continue; if (Math.hypot(b.p.x - c.x, b.p.z - c.z) < c.r && b.p.y < world.ground(c.x, c.z) + 4) { land(b); gone = true; break; } }
+        void quiet;
         if (gone) { bolts.splice(i, 1); continue; }
         // (a ball of fire with a tail of it, of sparks and of a little smoke: as the meadow's)
         const big = b.big, grown = Math.min(1, 0.25 + b.life * 3), n = (130 + 150 * big) * dt;
@@ -585,6 +705,11 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       cast.pour = you.frost >= 0 ? 'frost' : null; cast.target = you.frost >= 0 ? you.cold : null; cast.spread = Rl.frost.wide * 1.4; cast.water = you.frost >= 0 && you.cold.y < world.water + 0.05;
       theirs.pour = foe.frost >= 0 ? 'frost' : null; theirs.target = foe.frost >= 0 ? foe.cold : null; theirs.spread = Rl.frost.wide * 1.4; theirs.from = foe.chest; theirs.water = foe.frost >= 0 && foe.cold.y < world.water + 0.05;
       game.shake = Math.max(0, game.shake - dt * 2.2); game.white = Math.max(0, game.white - dt * 3); game.hurt = Math.max(0, game.hurt - dt * 2.5); game.hitMark = Math.max(0, game.hitMark - dt * 5);
+      if (net) {
+        // (cold taken, a few times a second; and how this page's wizard is, as often as the way to them allows)
+        if (frostOwed > 0 && clock - frostSaid > 0.15) { net.send({ k: 'h', a: frostOwed, kind: 'frost', q: 1, hp: you.hp, mine: 1, dead: 0, t: net.now() }); frostOwed = 0; frostSaid = clock; }
+        if (clock - stateSaid >= 1 / net.rate() - 0.004) { stateSaid = clock; say(); }
+      }
       hud.update(dt, { you, foe, game, mind, biting: bit });
     },
   };

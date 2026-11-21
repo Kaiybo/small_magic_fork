@@ -34,6 +34,17 @@
       #loading { font-size: 1.45vh; letter-spacing: 0.36em; margin-right: -0.36em; opacity: 0.6; }
       #loading.failed { opacity: 0.95; }
       #note { position: absolute; left: 0; right: 0; bottom: 5vh; text-align: center; font-size: 1.3vh; letter-spacing: 0.3em; opacity: 0.5; }
+      /* The ways in, where another player can be fought (on Patch): three plain choices under the name. */
+      #lobby { display: flex; flex-direction: column; align-items: center; gap: 1.5vh; min-height: 17vh; }
+      #lobby p { margin: 0 0 0.6vh; font-size: 1.6vh; letter-spacing: 0.3em; margin-right: -0.3em; opacity: 0.85; }
+      #lobby p.link { text-transform: none; letter-spacing: 0.04em; margin-right: 0; font-size: 1.5vh; opacity: 0.7; user-select: all; }
+      #lobby button { min-width: 30vh; padding: 1.25vh 3vh; border: 0; border-radius: 0.6vh; background: rgba(17, 12, 34, 0.74); color: #f6ead0; font: inherit; font-size: 1.9vh; letter-spacing: 0.3em; text-transform: uppercase;
+        box-shadow: inset 0 0 0 1px rgba(241, 217, 164, 0.55); cursor: pointer; transition: background 0.15s, box-shadow 0.15s, color 0.15s; }
+      #lobby button:hover, #lobby button:focus-visible { background: rgba(60, 40, 96, 0.85); color: #fff6dc; box-shadow: inset 0 0 0 1px #f1d9a4, 0 0 2vh rgba(255, 190, 110, 0.35); outline: none; }
+      #lobby button.quiet { min-width: 0; background: none; box-shadow: none; font-size: 1.5vh; opacity: 0.7; }
+      /* (fighting another player, the page goes on when the mouse is let go: they are told how to take it up again) */
+      #grab { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 4; padding: 1.2vh 2.6vh; border-radius: 0.6vh; background: rgba(17, 12, 34, 0.8); color: #f6ead0; box-shadow: inset 0 0 0 1px rgba(241, 217, 164, 0.55);
+        font: 1.8vh 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; letter-spacing: 0.3em; text-transform: uppercase; pointer-events: none; }
       #begin { font-size: 1.9vh; letter-spacing: 0.36em; margin-right: -0.36em; animation: breathe 2.6s ease-in-out infinite; }
       @keyframes arrive { from { opacity: 0; } }
       @keyframes turn { to { transform: rotate(360deg); } }
@@ -104,8 +115,9 @@
         <svg id="inner" viewBox="-100 -100 200 200"></svg>
         <div id="heart"></div>
       </div>
-      <h1 id="name">Small Magic</h1>
+      <h1 id="name">Small Magic Duel</h1>
       <div id="said"><span id="loading">Waking the meadow</span><span id="begin" hidden>Click to begin</span></div>
+      <div id="lobby" hidden></div>
       <div id="note" hidden></div>
     </div>
     <script>
@@ -134,6 +146,7 @@
     <div id="pause" class="sheet" hidden><div><h1>Paused</h1><p id="resume">Click to carry on</p><p><em>M: sound on or off &middot; H: the controls</em></p></div></div>
     <div id="aim"></div>
     <div id="spells"></div>
+    <div id="grab" hidden>Click to play</div>
     <div id="hint">WASD move &middot; Shift sprint &middot; Space jump &middot; Left button casts, hold for more<br>1 to 8 or the wheel changes spell &middot; V changes the view &middot; P pauses &middot; H hides this</div>
     <script type="module" src="/src/main.js"></script>
   </body>

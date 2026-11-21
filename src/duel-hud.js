@@ -294,7 +294,7 @@ export function createDuelHud({ rules, camera }) {
     word,
     update(dt, { you, foe, game, mind, biting }) {
       life('you', you.hp, game.won.you, dt); life('foe', foe.hp, game.won.foe, dt);
-      el.name.textContent = mind.asleep ? 'Rival · still (T)' : mind.calm ? 'Rival · calm (T)' : 'Rival';
+      el.name.textContent = game.rival ?? (mind.asleep ? 'Rival · still (T)' : mind.calm ? 'Rival · calm (T)' : 'Rival');
       el.round.textContent = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][game.round - 1] ?? game.round;
       const said = game.phase === 'ready' ? `Round ${game.round}` : game.phase === 'over' ? (foe.dead ? 'Round won' : 'Round lost') : game.phase === 'done' ? (game.won.you > game.won.foe ? 'You win' : 'You lose') : '';
       if (said) el.said.textContent = said;

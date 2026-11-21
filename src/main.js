@@ -32,6 +32,7 @@ import { createTime } from './time.js';
 import { spellBar } from './hud.js';
 import { loadWizard, rehearse } from './wizard.js';
 import { createDuel } from './duel.js';
+import { createNet } from './net.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -157,7 +158,10 @@ if (sound && spells) spells.hear = (what, o) => sound.cue(what, o);
 
 // The duel: you and the other wizard, by the same rules.
 const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm'), asleep: q.has('asleep') }) : null;
-if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this'; }
+// Another player to fight, where the game is played on Patch (net.js); what the page does about it is said further down.
+let onNet = null;
+const net = duel ? createNet({ duel, onChange: (s) => onNet?.(s) }) : null;
+if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.style.bottom = '11.5vh'; if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this'; }
 
 // The one clock. Everything that moves is a function of it; `pace` is how fast it runs (1 as a rule).
 const clock = { pace: 1 };
@@ -234,7 +238,7 @@ function tick(dt) {
 // (the measuring tools were written for a figure seen from behind: these are the same handles on one seen from within)
 const head = new THREE.Vector3();
 const lab = window.lab = {
-  THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, time, wizard: other, me, drill, duel, set third(v) { third = Boolean(v); }, get third() { return third; }, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
+  THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, time, wizard: other, me, drill, duel, net, set third(v) { third = Boolean(v); }, get third() { return third; }, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
   player: walker,
   follow: { get yaw() { return walker.yaw; }, set yaw(v) { walker.yaw = v; }, get pitch() { return walker.pitch; }, set pitch(v) { walker.pitch = v; }, want: 0, distance: 0, pivot: new THREE.Vector3() },
   doll: { man: { bones: { Head: { getWorldPosition: (v) => v.copy(walker.feet).setY(walker.feet.y + 1.66) } } } },
@@ -314,31 +318,71 @@ if (!capture) {
   // what they are told follows what they last used: a pad left plugged in changes nothing for someone on the keys
   const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts, hold for more<br>Shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
   const useDevice = (d) => { if (d === device) return; device = d; hint.innerHTML = TOLD[d]; resume.textContent = d === 'pad' ? 'Press Start to carry on' : 'Click to carry on'; };
-  const setPaused = (v) => { if (!begun || testing || v === paused) return; paused = v; pauseEl.hidden = !v; if (v) { spells?.release(); padCast = false; } run(); };
+  // (never while another player is being fought: their page goes on, and so must this)
+  const setPaused = (v) => { if (!begun || testing || v === paused || (v && net?.playing)) return; paused = v; pauseEl.hidden = !v; if (v) { spells?.release(); padCast = false; } run(); };
   const start = (pad) => {
     if (begun) return;
     begun = true; byPad = pad;
-    title.classList.add('gone'); setTimeout(() => title.remove(), 1400);
+    title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
     if (!pad && !testing) dom.requestPointerLock?.()?.catch?.(() => {});
     setTimeout(() => hint.classList.add('faded'), 12000);
     run();
   };
+  // The ways in. Where another player can be fought (the game is on Patch), the title offers three: a duel with a
+  // friend (a room of your own, and a link to send them), a quick match with whoever else is looking, or practice
+  // against the rival the game makes. Anywhere else there is only the last, and a click begins it as before.
+  const lobby = document.getElementById('lobby'), grab = document.getElementById('grab');
+  const menu = Boolean(net?.available) && !testing;
+  const WHY = { left: 'Your rival left', lost: 'The connection was lost', room_full: 'That duel is full', room_not_found: 'That duel is over', room_needs_update: 'Reload the page to play' };
+  let copied = null;
+  const told = () => { if (grab) grab.hidden = !(net?.playing && begun && !locked); };
+  const draw = () => {
+    if (!lobby || !menu) return;
+    const s = net.state, b = (act, text, quiet = false) => `<button data-do="${act}"${quiet ? ' class="quiet"' : ''}>${text}</button>`;
+    lobby.innerHTML = s.phase === 'joining' ? '<p>Joining</p>'
+      : s.phase === 'waiting' ? (s.mode === 'quick' ? `<p>Looking for a rival</p>${b('back', 'Back', true)}`
+        : `<p>Send your friend the link</p>${b('copy', copied?.copied ? 'Link copied' : 'Copy link')}${copied && !copied.copied ? `<p class="link">${copied.link}</p>` : ''}${b('back', 'Back', true)}`)
+      : `${s.why ? `<p>${WHY[s.why] ?? 'Could not connect'}</p>` : ''}${b('friend', 'Play a friend')}${b('quick', 'Quick match')}${b('practise', 'Practise')}`;
+  };
+  lobby?.addEventListener('click', (e) => {
+    const act = e.target.closest?.('button')?.dataset.do;
+    if (act === 'practise') start(false);
+    else if (act === 'friend') { copied = null; net.friend(); }
+    else if (act === 'quick') net.quick();
+    else if (act === 'back') net.leave();
+    else if (act === 'copy') net.invite().then((r) => { copied = r; draw(); });
+  });
+  onNet = (s) => {
+    if (s.phase === 'playing' && !begun) {
+      // the other player is here: the title goes, and the page runs whatever the mouse is doing
+      begun = true; paused = false; pauseEl.hidden = true;
+      title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
+      dom.requestPointerLock?.()?.catch?.(() => {});
+      run();
+    } else if (begun && s.phase === 'idle' && s.why) {
+      // the duel ended under them: back to the title, which says why
+      begun = false; document.exitPointerLock?.();
+      title.hidden = false; title.classList.remove('gone');
+      run();
+    }
+    draw(); told();
+  };
   addEventListener('blur', () => setPaused(true));
   document.addEventListener('visibilitychange', () => { shown = !document.hidden; if (document.hidden) setPaused(true); else run(); });
-  document.addEventListener('pointerlockchange', () => { const now = document.pointerLockElement === dom; if (locked && !now && !byPad) setPaused(true); locked = now; if (now) byPad = false; });
+  document.addEventListener('pointerlockchange', () => { const now = document.pointerLockElement === dom; if (locked && !now && !byPad) setPaused(true); locked = now; if (now) byPad = false; told(); });
   addEventListener('keydown', (e) => {
     useDevice('keys');
     if (e.code === 'KeyH') hint.classList.toggle('off');
-    if (!begun) { if (!['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
+    if (!begun) { if (!menu && !['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
     if (e.code === 'KeyP') setPaused(!paused);
     if (e.code === 'KeyV' && me) third = !third;
   });
-  addEventListener('mousedown', () => { useDevice('keys'); if (!begun) start(false); else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } });
+  addEventListener('mousedown', () => { useDevice('keys'); if (!begun) { if (!menu) start(false); } else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } else if (net?.playing && !locked) dom.requestPointerLock?.()?.catch?.(() => {}); });
   // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)
   const padWatch = () => {
     const pad = testing || q.has('nopad') ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
     const any = pad?.buttons.some((b, i) => i !== 16 && b.pressed), startDown = Boolean(pad?.buttons[9]?.pressed);
-    if (any && !begun) start(true);
+    if (any && !begun && !menu) start(true);
     else if (begun && startDown && !padWatch.was) { byPad = true; setPaused(!paused); }
     if (any) { useDevice('pad'); if (begun) byPad = true; }
     padWatch.was = startDown;
@@ -353,8 +397,11 @@ if (!capture) {
   ready = true;
   bar?.style.setProperty('--p', 1);
   loading?.remove();
-  if (begin) begin.hidden = false;
+  if (begin) begin.hidden = menu;
+  if (lobby && menu) { lobby.hidden = false; draw(); }
   if (testing) start(false);
+  // (opened from a friend's link: straight into their room)
+  net?.launched().then((code) => { if (code) net.join(code); });
 }
 lab.ready = true;
 // for the measuring tools

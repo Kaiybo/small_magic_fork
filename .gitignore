@@ -11,3 +11,6 @@ sonniss/
 # the wizard and his recorded moves: in the game, never passed on as files (MISSING_ASSETS.md)
 mixamo/
 public/people/
+
+# online play on this PC (tools/rig.mjs): a copy of dist/ for the game host
+.rig/

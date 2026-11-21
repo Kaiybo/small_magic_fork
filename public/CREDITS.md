@@ -1,4 +1,4 @@
-# Small Magic: credits
+# Small Magic Duel: credits
 
 Code MIT. The world and everything in it is made in code by Patch.
 
@@ -9,6 +9,8 @@ Code MIT. The world and everything in it is made in code by Patch.
   `LICENSE-three-avbd.txt` and `THIRD_PARTY_NOTICES.md`. The way things are built to break is from Patch's
   destruction block (MIT).
 - three.js 0.186.1 (MIT), see `THIRD-PARTY-NOTICES.md`.
+- The wizard and his recorded moves: Mixamo (Adobe), under its terms: free to use in a game, not to pass on as
+  files. They are not part of this game's open licence, and are not in its repo. His staff is made in code by Patch.
 
 ## Sound
 
