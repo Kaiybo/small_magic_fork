@@ -161,7 +161,7 @@ const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camer
 // Another player to fight, where the game is played on Patch (net.js); what the page does about it is said further down.
 let onNet = null;
 const net = duel ? createNet({ duel, onChange: (s) => onNet?.(s) }) : null;
-if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.style.bottom = '11.5vh'; if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; F raises a wall &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this<br>5 6 7 8 9 0 change the rules'; }
+if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; F raises a wall &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this<br>5 6 7 8 9 0 change the rules'; }
 
 // The one clock. Everything that moves is a function of it; `pace` is how fast it runs (1 as a rule).
 const clock = { pace: 1 };

@@ -230,6 +230,9 @@ export async function loadWizard({ air, world, scene, url = './people/wizard.glb
     function carryStaff(dt) {
       fore.getWorldPosition(a); hand.getWorldPosition(b);
       along.copy(b).sub(a).normalize();
+      // (a fallen wizard does not hold his staff up: his arm is left rolled as it was when he was felled, and the staff
+      // goes down with his hand. Stood up for all the way down and on the ground, it was thrown about by his wrist.)
+      if (is.dead) { rollBone(fore, carry.roll * 0.5); rollBone(hand, carry.roll * 0.5); return; }
       stands.setFromMatrixColumn(held.group.matrixWorld, 1).normalize();
       wanted.set(Math.sin(body.rotation.y) * carry.lean, 1, Math.cos(body.rotation.y) * carry.lean).normalize();
       stands.addScaledVector(along, -stands.dot(along)); wanted.addScaledVector(along, -wanted.dot(along));

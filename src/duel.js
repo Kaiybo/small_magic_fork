@@ -614,8 +614,9 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     const stop = walls.cross(camera.position, eye); if (stop) far = Math.min(far, stop.t * 90);
     want.at.copy(camera.position).addScaledVector(dir, far);
     want.on.copy(hit.point);
-    // (a press shorter than a frame is still a press: it is held for the one frame that begins it)
-    want.bolt = held.bolt || (held.tap && w.hold < 0); if (w.hold >= 0 || !held.bolt && w.wait.bolt > 0) held.tap = false;
+    // (a press shorter than a frame is still a press: it is held for the one frame after it, and no longer. Kept until
+    // a spell could begin, a click made in the count before a round was cast by itself as the round began.)
+    want.bolt = held.bolt || held.tap; held.tap = false;
     want.ward = held.ward; want.frost = held.frost; want.up = upHeld;
     // (an explosion is asked for by one press)
     if (held.blast) { want.blast = true; held.blast = false; }
@@ -907,8 +908,10 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
         if (w.chilled > 0 && R() < 30 * dt) fx.spawn({ kind: 3, x: w.feet.x + rnd(0.45), y: w.feet.y + 0.2 + 1.5 * R(), z: w.feet.z + rnd(0.45), vy: -0.3, life: 0.7, size: [0.1, 0.03], colour: [0.8, 0.95, 1] });
         const rode = w.dash > 0 ? 1 - w.dash / Rl.dash.takes : 0, hop = w.dash > 0 && w.dashUp === 0 && w.grounded ? Rl.dash.hop * Math.sin(Math.PI * rode) : 0;
         w.figure.body.visible = w === foe || view();
+        // (a fallen wizard lies as he fell: he is not turned about on the ground by where his player looks after)
+        if (!w.dead) w.faced = w.yaw;
         const fire = w.hold >= 0 ? bigness(w.hold) : 0, sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), tip = w.dash > 0 ? 0.5 * Math.sqrt(w.dash / Rl.dash.takes) : 0;
-        w.figure.drive({ x: w.feet.x, y: w.feet.y + hop, z: w.feet.z, yaw: w.yaw, vx: w.vel.x + (w.dash > 0 ? w.dashWay[0] * 8 : 0), vz: w.vel.z + (w.dash > 0 ? w.dashWay[1] * 8 : 0), grounded: w.grounded && w.dash <= 0, lean: [(w.dashWay[0] * sy + w.dashWay[1] * cy) * tip, (w.dashWay[0] * cy - w.dashWay[1] * sy) * tip], circle: w.gather >= 0 ? 0.08 + 0.92 * g : fire > 0 ? 0.08 + 0.8 * fire : 0, kick: w.kick, pour: w.frost >= 0, ward: w.ward >= 0, struck: w.struck, dead: w.dead, colour: glow, power: 1 + (w.ward >= 0 ? 0.8 : 0) + 3.5 * Math.min(1, w.sparked / 0.45) });
+        w.figure.drive({ x: w.feet.x, y: w.feet.y + hop, z: w.feet.z, yaw: w.faced, vx: w.vel.x + (w.dash > 0 ? w.dashWay[0] * 8 : 0), vz: w.vel.z + (w.dash > 0 ? w.dashWay[1] * 8 : 0), grounded: w.grounded && w.dash <= 0, lean: [(w.dashWay[0] * sy + w.dashWay[1] * cy) * tip, (w.dashWay[0] * cy - w.dashWay[1] * sy) * tip], circle: w.gather >= 0 ? 0.08 + 0.92 * g : fire > 0 ? 0.08 + 0.8 * fire : 0, kick: w.kick, pour: w.frost >= 0, ward: w.ward >= 0, struck: w.struck, dead: w.dead, colour: glow, power: 1 + (w.ward >= 0 ? 0.8 : 0) + 3.5 * Math.min(1, w.sparked / 0.45) });
         if (w.figure.body.visible) w.figure.update(dt, camera);
         // (where the staff's heart is now that he has moved: what leaves the staff this frame leaves from there)
         if (w.figure.body.visible && !(w === you && !view())) w.figure.held.heart(w.tip);

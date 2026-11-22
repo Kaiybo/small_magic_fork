@@ -1,4 +1,4 @@
-// What a duel shows you over the world: the two lives, what is ready, what was said, and what tells you a spell has
+// What a duel shows you over the world: the two lives, your spells, what was said, and what tells you a spell has
 // landed. It is drawn in the game's own hand: the title's serif, parchment and gold on deep indigo, thin gold rims.
 //
 // Three things say a spell has landed, each where it will be seen whatever else is on the screen:
@@ -11,8 +11,32 @@
 //   the life    the part just lost stays pale a moment before it drains away, so the size of a hit is read from the bar.
 // Nothing here runs on its own clock: it is moved on by the duel's (`update(dt, ...)`), so it can be stepped by hand.
 import * as THREE from 'three';
+import FRAME from './duel-frame.json';
 
 const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
+// THE SPELLS OF A DUEL, in the order they are shown. To add one, take one away or move one: this list, and nothing
+// else here. Each has a socket made for it in the frame of your life, whatever their number.
+//   k      its name, and what waits for it (a key of the wizard's `wait`), unless `wait` names another
+//   art    its medallion: public/ui/<art>.webp
+//   c      its colour, for its light
+//   key    what calls it: a key's name, or L or R for a button of the mouse; `note`, a word beside that
+//   needs  shown only under rules that have this turned on (`rules[needs].on`)
+const SPELLS = [
+  { k: 'spark', wait: 'bolt', art: 'lightning', c: '#9fc6ff', key: 'L', note: 'Tap', needs: 'spark' },
+  { k: 'bolt', art: '1', c: '#ff9a3c', key: 'L', note: 'Hold' },
+  { k: 'ward', art: 'ward', c: '#7fd8ff', key: 'R' },
+  { k: 'wall', art: 'wall', c: '#f0bd62', key: 'F' },
+  { k: 'blast', art: '5', c: '#ff6a2a', key: 'Q' },
+  { k: 'frost', art: '2', c: '#9fe6ff', key: 'E' },
+  { k: 'dash', art: 'dash', c: '#fff0c0', key: 'Shift' },
+];
+// The frame of a life is painted (public/ui/life-bar.webp, life-sockets.webp), and cut into parts so that it can be
+// put together for any number of spells; where things are in it (duel-frame.json) is in the painting's own pixels.
+// These turn those into parts of the frame's width and height.
+const FX = (v) => `${(100 * v / FRAME.w).toFixed(3)}%`, FY = (v) => `${(100 * v / FRAME.h).toFixed(3)}%`;
+// (a medallion is as large as sets its own gold rim just inside a socket's collar)
+const GEMS = (n) => { const S = FRAME.strip; return S.x + (n ? S.start[1] + (n - 1) * (S.joins[0][1] - S.joins[0][0]) + S.end[1] - S.end[0] : S.start[1] - S.r) + 34; };
+const MEDAL = 2 * FRAME.strip.r / FRAME.medal.rim * 1.025, RIM = 20 * FRAME.medal.rim;
 // (eased: fast then settling; and one that goes past and comes back, for a thing landing)
 const out3 = (t) => 1 - (1 - t) ** 3;
 const back = (t) => { const c = 2.2; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
@@ -29,17 +53,24 @@ const INK = {
 };
 
 const CSS = `
-  #duel { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; color: #f6ead0; font: 600 15px/1.2 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; text-shadow: 0 1px 4px rgba(6,4,16,.8); --u: clamp(0.8px, 0.115vh, 1.6px); }
-  #duel .life { position: absolute; top: calc(var(--u) * 8); width: min(42vw, calc(var(--u) * 640)); aspect-ratio: 606 / 100; font-size: calc(min(42vw, var(--u) * 640) / 34); }
+  #duel { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; color: #f6ead0; font: 600 15px/1.2 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; text-shadow: 0 1px 4px rgba(6,4,16,.8); --u: clamp(0.8px, 0.115vh, 1.6px); --lw: min(41vw, calc(var(--u) * 580)); }
+  /* a life: one painted ornament in the hand of the spell medallions: a ring of rune-cut gold for the wizard's face
+     and a slim window for the life (ui/life-bar.webp); yours has a socket for each of your spells set into its lower
+     border (drawn from ui/life-sockets.webp). Where things are in it was measured from the painting. */
+  #duel .life { position: absolute; top: calc(var(--u) * 8); width: var(--lw); aspect-ratio: ${FRAME.w} / ${FRAME.h}; font-size: calc(var(--lw) / 30); }
   #duel .life.you { left: calc(var(--u) * 14); --hi: #fff3c2; --core: #ffc33d; --mid: #f58a14; --deep: #c24a08; --dark: #6f2203; --hot: #ffd76a; --side: #ffb53c; }
   #duel .life.foe { right: calc(var(--u) * 14); --hi: #ffe4f6; --core: #ff8ad8; --mid: #ea44b4; --deep: #a71d86; --dark: #570c50; --hot: #ffb0ea; --side: #ff7fd2; }
   #duel .life .body { position: absolute; inset: 0; filter: drop-shadow(0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(6,4,16,.7)); }
   #duel .life.foe .body { transform: scaleX(-1); }
-  #duel .life svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  /* the life itself: under the frame, cut to the frame's shape */
-  #duel .life .bar { position: absolute; left: 15.18%; top: 34%; width: 80.53%; height: 32%; clip-path: polygon(0 0, 95.08% 0, 100% 50%, 95.08% 100%, 0 100%); }
+  #duel .life .frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #duel .life .sockets { position: absolute; left: ${FX(FRAME.strip.x)}; top: ${FY(FRAME.strip.y)}; height: ${FY(FRAME.strip.h)}; }
+  #duel .life .body > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #duel .life .face { position: absolute; left: ${FX(FRAME.face.cx - FRAME.face.r * 1.05)}; top: ${FY(FRAME.face.cy - FRAME.face.r * 1.05)}; width: ${FX(FRAME.face.r * 2.1)}; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: #0b0716 url(people/portrait.webp) center / cover; }
+  #duel .life .face::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(10,6,20,0) 60%, rgba(10,6,20,.6)); box-shadow: inset 0 0 0 calc(var(--lw) * .0075) var(--side); }
+  /* the life itself: under the frame, cut to its window (a little larger than it, to go under the frame's edge) */
+  #duel .life .bar { position: absolute; left: ${FX(FRAME.window.x0)}; top: ${FY(FRAME.window.y0)}; width: ${FX(FRAME.window.x1 - FRAME.window.x0)}; height: ${FY(FRAME.window.y1 - FRAME.window.y0)}; -webkit-mask: url(ui/life-window.webp) center / 100% 100% no-repeat; mask: url(ui/life-window.webp) center / 100% 100% no-repeat; }
   #duel .life .bar > * { position: absolute; top: 0; bottom: 0; left: 0; }
-  #duel .life .bed { right: 0; background: repeating-linear-gradient(115deg, rgba(255,255,255,.04) 0 1.5px, rgba(255,255,255,0) 1.5px 8px), linear-gradient(#05030c, #1b1235 62%, #140d29); box-shadow: inset 0 calc(var(--u) * 4) calc(var(--u) * 6) rgba(0,0,0,.85), inset 0 calc(var(--u) * -2) calc(var(--u) * 3) rgba(120,90,200,.18); }
+  #duel .life .bed { right: 0; background: repeating-linear-gradient(115deg, rgba(255,255,255,.04) 0 1.5px, rgba(255,255,255,0) 1.5px 8px), linear-gradient(#05030c, #1b1235 62%, #140d29); box-shadow: inset 0 calc(var(--u) * 5) calc(var(--u) * 7) rgba(0,0,0,.85), inset 0 calc(var(--u) * -2) calc(var(--u) * 3) rgba(120,90,200,.18); }
   /* (what was just lost: struck white, it burns down through red as it goes) */
   #duel .life .lost { background: linear-gradient(#ffb9a3, #f1382c 45%, #9c1016 85%, #5a070d); }
   #duel .life .left { background: linear-gradient(var(--hi) 0%, var(--core) 20%, var(--mid) 50%, var(--deep) 80%, var(--dark) 100%); overflow: hidden; }
@@ -48,28 +79,20 @@ const CSS = `
   #duel .life .flow { top: 0; bottom: 0; left: 0; width: calc(var(--u) * 2000); background-image: var(--flow); background-size: calc(var(--u) * 512) 100%; background-repeat: repeat-x; mix-blend-mode: overlay; opacity: .34; animation: duel-flow 22s linear infinite; }
   #duel .life .flow.b { background-image: var(--streak); mix-blend-mode: normal; opacity: .22; animation-duration: 13s; }
   @keyframes duel-flow { from { background-position-x: 0; } to { background-position-x: calc(var(--u) * 512); } }
-  #duel .life .gloss { top: 10%; height: 24%; left: 0; right: 0; background: linear-gradient(rgba(255,255,255,.7), rgba(255,255,255,.08)); }
+  #duel .life .gloss { top: 12%; height: 22%; left: 0; right: 0; background: linear-gradient(rgba(255,255,255,.7), rgba(255,255,255,.08)); }
   #duel .life .foot { bottom: 0; height: 30%; left: 0; right: 0; background: linear-gradient(rgba(0,0,0,0), rgba(20,4,0,.45)); }
   #duel .life .edge { width: calc(var(--u) * 2.4); margin-left: calc(var(--u) * -2.4); background: #fff; box-shadow: 0 0 calc(var(--u) * 9) calc(var(--u) * 4) var(--hot), 0 0 calc(var(--u) * 3) calc(var(--u) * 1) #fff; }
   #duel .life .shine { background: #fff; opacity: 0; }
-  /* the frame */
-  #duel .life .dark { fill: none; stroke: #0b0716; stroke-linejoin: round; }
-  #duel .life .gold { fill: none; stroke-linejoin: miter; }
-  #duel .life .key { fill: none; stroke: #170e28; stroke-width: 1.3; }
-  #duel .life .lit { fill: none; stroke: #fffbe6; stroke-width: 1.1; stroke-linecap: round; opacity: .95; }
-  #duel .life .shade { fill: none; stroke: #6a4612; stroke-width: 1.3; stroke-linecap: round; opacity: .95; }
-  #duel .life .leaf { stroke: #0b0716; stroke-width: .9; stroke-linejoin: round; }
-  #duel .life .bezel { stroke: #0b0716; stroke-width: 1; stroke-linejoin: round; }
-  #duel .life .jewel { fill: #45d6ff; filter: drop-shadow(0 0 2.5px #58d8ff); }
+  /* rounds won: three jewels under the bar past the last socket, in the frame's own gold */
+  #duel .life .bezel { stroke: #2a1a08; stroke-width: 4; stroke-linejoin: round; }
   #duel .life .facet { fill: #fff; opacity: .5; }
   #duel .life .gem { fill: #241a40; transition: fill .3s; }
-  #duel .life .gem.won { fill: var(--side); filter: drop-shadow(0 0 3px var(--side)) drop-shadow(0 0 7px var(--side)); }
+  #duel .life .gem.won { fill: var(--side); filter: drop-shadow(0 0 10px var(--side)) drop-shadow(0 0 26px var(--side)); }
   #duel .life .gem + .facet { opacity: .16; } #duel .life .gem.won + .facet { opacity: .6; }
-  #duel .life .sidering { fill: none; stroke: var(--side); stroke-width: 2.2; }
-  #duel .life .name, #duel .life .hp { position: absolute; line-height: 1; text-transform: uppercase; color: #fff3cf; text-shadow: 0 calc(var(--u) * 1.5) 0 rgba(11,7,22,.9), 0 0 calc(var(--u) * 6) rgba(11,7,22,.9); }
-  #duel .life .name { left: 17.2%; top: 4%; font-size: 1em; letter-spacing: .16em; }
-  #duel .life .hp { right: 8.6%; top: -3%; font-size: 1.32em; font-weight: 700; letter-spacing: .03em; font-variant-numeric: lining-nums tabular-nums; }
-  #duel .life.foe .name { left: auto; right: 17.2%; } #duel .life.foe .hp { right: auto; left: 8.6%; }
+  #duel .life .name, #duel .life .hp { position: absolute; bottom: ${(100 * (FRAME.h - FRAME.border.top + 10) / FRAME.h).toFixed(2)}%; line-height: 1; text-transform: uppercase; color: #fff3cf; text-shadow: 0 calc(var(--u) * 1.5) 0 rgba(11,7,22,.9), 0 0 calc(var(--u) * 6) rgba(11,7,22,.9); }
+  #duel .life .name { left: ${FX(FRAME.face.cx + FRAME.face.out + 26)}; font-size: 1em; letter-spacing: .12em; max-width: 56%; padding-bottom: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #duel .life .hp { right: ${FX(FRAME.w - FRAME.life.x1 + 40)}; font-size: 1.32em; font-weight: 700; letter-spacing: .03em; font-variant-numeric: lining-nums tabular-nums; }
+  #duel .life.foe .name { left: auto; right: ${FX(FRAME.face.cx + FRAME.face.out + 26)}; } #duel .life.foe .hp { right: auto; left: ${FX(FRAME.w - FRAME.life.x1 + 40)}; }
   /* (little left: the frame burns red, in and out, and what is left beats with it) */
   @keyframes duel-low { 0%, 100% { filter: drop-shadow(0 0 calc(var(--u) * 3) rgba(255,50,40,.6)) drop-shadow(0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(6,4,16,.7)); } 50% { filter: drop-shadow(0 0 calc(var(--u) * 13) rgba(255,60,40,1)) drop-shadow(0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(6,4,16,.7)); } }
   @keyframes duel-beat { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.45) saturate(1.2); } }
@@ -88,11 +111,32 @@ const CSS = `
   #duel .aim svg { position: absolute; left: -48px; top: -48px; width: 96px; height: 96px; overflow: visible; opacity: 0; filter: drop-shadow(0 0 3px rgba(17,12,34,.9)); }
   #duel .aim path { fill: var(--c, #fff6dc); stroke: rgba(17,12,34,.85); stroke-width: .7; }
   #duel .aim circle { fill: none; stroke: var(--c, #fff6dc); stroke-width: 1.4; opacity: 0; }
-  #duel .ready { position: absolute; bottom: calc(var(--u) * 22); left: 50%; transform: translateX(-50%); display: flex; gap: calc(var(--u) * 10); }
-  #duel .ready div { position: relative; min-width: calc(var(--u) * 84); padding: calc(var(--u) * 8) calc(var(--u) * 11); border-radius: calc(var(--u) * 9); background: rgba(17,12,34,.74); text-align: center; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(241,217,164,.5); font-size: calc(var(--u) * 15); letter-spacing: .06em; }
-  #duel .ready div.wait { opacity: .5; }
-  #duel .ready i { position: absolute; left: 0; bottom: 0; height: calc(var(--u) * 3); background: #f1d9a4; width: 100%; }
-  #duel .ready small { display: block; font-weight: 400; opacity: .72; font-size: calc(var(--u) * 11); margin-top: calc(var(--u) * 2); letter-spacing: .03em; }
+  /* the spells: each medallion sits in its socket, under the frame's gold, so that the collar holds it; what is said
+     about it (a light round it, a line round its rim, a number, what calls it) is over the frame. And under the middle
+     of the view, small, only those that are not ready. */
+  #duel .set { position: absolute; inset: 0; --s: calc(var(--lw) * ${(MEDAL / FRAME.w).toFixed(5)}); }
+  #duel .soon { position: absolute; left: 50%; top: calc(50% + var(--u) * 60); transform: translateX(-50%); display: flex; gap: calc(var(--u) * 7); --s: calc(var(--u) * 36); }
+  #duel .sp { position: relative; flex: none; width: var(--s); height: var(--s); }
+  #duel .set .sp { position: absolute; margin: calc(var(--s) * -.5) 0 0 calc(var(--s) * -.5); }
+  #duel .soon .sp { display: none; opacity: var(--o, 1); transform: scale(var(--z, 1)); } #duel .soon .sp.show { display: block; }
+  #duel .sp .art { position: absolute; inset: 0; }
+  #duel .sp img { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* (not ready: it is dark and without colour, and its colour comes back round it as a clock's hand goes) */
+  #duel .sp .dim { filter: grayscale(.8) brightness(.4); }
+  #duel .soon .sp .dim { filter: grayscale(.8) brightness(.4) drop-shadow(0 calc(var(--u) * 2) calc(var(--u) * 4) rgba(6,4,16,.65)); }
+  #duel .sp .lit { -webkit-mask-image: conic-gradient(#000 calc(var(--p, 1) * 1turn), transparent 0); mask-image: conic-gradient(#000 calc(var(--p, 1) * 1turn), transparent 0); }
+  #duel .sp.on .lit { filter: brightness(1.2) saturate(1.1); }
+  #duel .sp .halo { position: absolute; inset: ${(50 * (1 - FRAME.medal.rim)).toFixed(2)}%; border-radius: 50%; opacity: var(--h, 0); box-shadow: 0 0 calc(var(--s) * .2) calc(var(--s) * .045) var(--c), inset 0 0 calc(var(--s) * .16) calc(var(--s) * .02) var(--c); }
+  #duel .sp > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; transform: scale(var(--z, 1)); }
+  #duel .soon .sp > svg { transform: none; }
+  #duel .sp .arc { stroke: #fff6dc; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--g, 0)); opacity: var(--ga, 0); filter: drop-shadow(0 0 1.6px var(--c)); }
+  #duel .sp .flash { stroke: var(--c); stroke-width: 2.6; opacity: var(--f, 0); transform: scale(var(--fs, 1)); filter: drop-shadow(0 0 2.5px var(--c)); }
+  #duel .sp b { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-54%); text-align: center; font-size: calc(var(--s) * .4); font-weight: 700; line-height: 1; color: #fff6dc; font-variant-numeric: lining-nums; text-shadow: 0 calc(var(--u) * 1.5) 0 #0b0716, 0 0 calc(var(--u) * 3) #0b0716, 0 0 calc(var(--u) * 7) #0b0716; }
+  /* what calls it, under its socket: a key, or a mouse with one button lit and a word */
+  #duel .sp i { position: absolute; left: 50%; top: ${(50 + 100 * (FRAME.strip.collar + 16) / MEDAL).toFixed(1)}%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: calc(var(--s) * .06); box-sizing: border-box; min-width: calc(var(--s) * .34); height: calc(var(--s) * .34); padding: 0 calc(var(--s) * .1); border-radius: calc(var(--s) * .17); background: rgba(17,12,34,.82); box-shadow: inset 0 0 0 1px rgba(241,217,164,.55); font-style: normal; font-weight: 600; font-size: calc(var(--s) * .2); line-height: 1; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: #f1d9a4; text-shadow: none; }
+  #duel .sp i.m { background: none; box-shadow: none; padding: 0; height: calc(var(--s) * .36); }
+  #duel .sp i svg { flex: none; display: block; width: calc(var(--s) * .24); height: calc(var(--s) * .36); overflow: visible; filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 2) rgba(6,4,16,.7)); }
+  #duel .sp i em { font-style: normal; font-size: calc(var(--s) * .19); text-shadow: 0 calc(var(--u) * 1) 0 #0b0716, 0 0 calc(var(--u) * 3) #0b0716, 0 0 calc(var(--u) * 6) #0b0716; }
   #duel .struck { position: absolute; inset: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,30,.75); opacity: 0; }
   #duel .chill { position: absolute; inset: 0; box-shadow: inset 0 0 160px 40px rgba(150,215,255,.8); opacity: 0; transition: opacity .2s; }
   #duel .num { position: absolute; left: 0; top: 0; white-space: nowrap; font: 700 32px/1 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; font-variant-numeric: lining-nums; letter-spacing: .01em; text-shadow: none; will-change: transform, opacity; opacity: 0;
@@ -106,39 +150,30 @@ const CSS = `
 export function createDuelHud({ rules, camera }) {
   const hud = document.createElement('div');
   hud.id = 'duel';
-  const chip = (k, name, key) => `<div data-k="${k}">${name}<small>${key}</small><i></i></div>`;
-  // A life: a bar in a frame of bevelled gold that comes to a point with a jewel set at it, leaves of gold where it
-  // leaves the medallion and where it narrows, a medallion with the wizard's portrait at its outer end, three jewels
-  // under it for rounds won, the name over it and what is left beside. (Drawn for the left of the screen; the other's
-  // is turned over.) The life itself is not drawn here but under this, in the page, cut to the same shape: 488 long from 92.
-  const BAR = 'M92 34 H556 L580 50 L556 66 H92 Z';
+  // A spell is its painted medallion (public/ui, one set with the meadow's). In the frame it is in two layers, under
+  // the gold and over it; under the middle of the view it is all in one.
+  const mouse = (right) => `<svg viewBox="0 0 14 20"><rect x="1" y="1" width="12" height="18" rx="6" fill="rgba(17,12,34,.82)" stroke="#f1d9a4" stroke-width="1.1"/><path d="${right ? 'M7 1 a6 6 0 0 1 6 6 v2 h-6 Z' : 'M7 1 a6 6 0 0 0 -6 6 v2 h6 Z'}" fill="#f1d9a4"/><path d="M7 1 v8 M1 9 h12" stroke="#f1d9a4" stroke-width="1.1"/></svg>`;
+  const artOf = (s) => `<span class="art"><img class="dim" src="ui/${s.art}.webp" alt="" draggable="false"><img class="lit" src="ui/${s.art}.webp" alt="" draggable="false"></span>`;
+  const capOf = (s, note) => (s.key === 'L' || s.key === 'R' ? `<i class="m">${mouse(s.key === 'R')}${note ? `<em>${note}</em>` : ''}</i>` : `<i>${s.key}</i>`);
+  const saidOf = (s, cap) => `<span class="halo"></span><svg viewBox="-20 -20 40 40"><circle class="flash" r="${(RIM * 0.99).toFixed(2)}"/><circle class="arc" r="${(RIM * 0.93).toFixed(2)}" pathLength="1" transform="rotate(-90)"/></svg><b></b>${cap}`;
+  const nearOf = (s) => `<div class="sp" data-k="${s.k}" style="--c:${s.c}">${artOf(s)}${saidOf(s, '')}</div>`;
+  // A life: the painted frame, and under it, seen through its two windows, the wizard's face and the life itself;
+  // three jewels for rounds won, the name, and what is left. Yours has its spells in it as well. (Painted for the
+  // left of the screen; the other's is turned over.)
   const lifeOf = (who, name) => {
-    const g = `duel-gold-${who}`;
-    const jewel = (cx, cy, r, cls) => `<path class="bezel" fill="url(#${g})" d="M${cx - r} ${cy} L${cx} ${cy - r} L${cx + r} ${cy} L${cx} ${cy + r} Z"/><path class="${cls}" d="M${cx - r * 0.6} ${cy} L${cx} ${cy - r * 0.6} L${cx + r * 0.6} ${cy} L${cx} ${cy + r * 0.6} Z"/><path class="facet" d="M${cx - r * 0.6} ${cy} L${cx} ${cy - r * 0.6} L${cx + r * 0.6} ${cy} Z"/>`;
+    const g = `duel-gold-${who}`, mine = who === 'you';
+    const jewel = (cx, cy, r) => `<path class="bezel" fill="url(#${g})" d="M${cx - r} ${cy} L${cx} ${cy - r} L${cx + r} ${cy} L${cx} ${cy + r} Z"/><path class="gem" d="M${cx - r * 0.6} ${cy} L${cx} ${cy - r * 0.6} L${cx + r * 0.6} ${cy} L${cx} ${cy + r * 0.6} Z"/><path class="facet" d="M${cx - r * 0.6} ${cy} L${cx} ${cy - r * 0.6} L${cx + r * 0.6} ${cy} Z"/>`;
     return `<div class="life ${who}"><div class="body">
+    <div class="face"></div>
     <div class="bar"><i class="bed"></i><i class="lost"></i><i class="left"><i class="flow"></i><i class="flow b"></i><i class="gloss"></i><i class="foot"></i></i><i class="edge"></i><i class="shine"></i></div>
-    <svg viewBox="0 0 606 100">
-      <defs>
-        <linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff8dc"/><stop offset=".3" stop-color="#f3d58c"/><stop offset=".62" stop-color="#c99a45"/><stop offset="1" stop-color="#7d5a22"/></linearGradient>
-        <radialGradient id="duel-dim-${who}"><stop offset=".6" stop-color="#0a0614" stop-opacity="0"/><stop offset="1" stop-color="#0a0614" stop-opacity=".62"/></radialGradient>
-        <clipPath id="duel-face-${who}"><circle cx="50" cy="50" r="37"/></clipPath>
-      </defs>
-      <path class="dark" stroke-width="10" d="${BAR}"/>
-      <path class="gold" stroke="url(#${g})" stroke-width="5.6" d="${BAR}"/>
-      <path class="key" d="M92 37.6 H554.4 L573.2 50 L554.4 62.4 H92"/>
-      <path class="lit" d="M96 31.7 H557 L584 49.4"/><path class="shade" d="M96 68.3 H557 L584 50.6"/>
-      <path class="leaf" fill="url(#${g})" d="M98 69 c6 15 28 19 46 8 c-16 3 -27 -1 -33 -8 Z"/><path class="leaf" fill="url(#${g})" d="M122 69 c8 9 22 10 34 4 c-11 1 -19 -1 -24 -4 Z"/>
-      <path class="leaf" fill="url(#${g})" d="M98 31 c3 -6 12 -8 20 -4 c-7 0 -11 1 -14 4 Z"/><path class="leaf" fill="url(#${g})" d="M552 31 c-3 -6 -12 -8 -20 -4 c7 0 11 1 14 4 Z"/>
-      ${jewel(592, 50, 12, 'jewel')}
-      ${[0, 1, 2].map((k) => jewel(538 - k * 27, 84, 10, 'gem')).join('')}
-      <circle cx="50" cy="50" r="48" fill="#0b0716"/>
-      <image href="people/portrait.webp" x="13" y="13" width="74" height="74" clip-path="url(#duel-face-${who})" preserveAspectRatio="xMidYMid slice"/>
-      <circle cx="50" cy="50" r="37" fill="url(#duel-dim-${who})"/>
-      <circle class="sidering" cx="50" cy="50" r="38.3"/><circle class="key" cx="50" cy="50" r="40.4"/>
-      <circle class="gold" stroke="url(#${g})" stroke-width="6" cx="50" cy="50" r="44"/>
-      <path class="lit" d="M11.6 30 A 43.2 43.2 0 0 1 70 11.7"/><path class="shade" d="M88.4 70 A 43.2 43.2 0 0 1 30 88.3"/>
-      ${[0, 90, 180, 270].map((d) => `<g transform="rotate(${d} 50 50)">${jewel(50, 5.5, 7, 'jewel')}</g>`).join('')}
-    </svg></div><div class="name">${name}</div><div class="hp"></div></div>`;
+    ${mine ? '<div class="set under"></div>' : ''}
+    <img class="frame" src="ui/life-bar.webp" alt="" draggable="false">
+    ${mine ? '<canvas class="sockets"></canvas>' : ''}
+    <svg viewBox="0 0 ${FRAME.w} ${FRAME.h}"><defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8e0a0"/><stop offset=".45" stop-color="#c8963f"/><stop offset="1" stop-color="#7a5320"/></linearGradient></defs>
+      <g class="gems" transform="translate(${GEMS(SPELLS.length)} ${FRAME.border.foot + 50})">${[0, 1, 2].map((k) => jewel(148 - k * 60, 0, 25)).join('')}</g>
+    </svg>
+    ${mine ? '<div class="set over"></div>' : ''}
+    </div><div class="name">${name}</div><div class="hp"></div></div>`;
   };
   const tick = (a) => `<path transform="rotate(${a} 48 48)" d="M48 36 L50 28 L48 21 L46 28 Z"/>`;
   hud.innerHTML = `<style>${CSS}</style>
@@ -147,11 +182,85 @@ export function createDuelHud({ rules, camera }) {
   <div class="round"><svg viewBox="0 0 80 80"><defs><linearGradient id="duel-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff8dc"/><stop offset=".3" stop-color="#f3d58c"/><stop offset=".62" stop-color="#c99a45"/><stop offset="1" stop-color="#7d5a22"/></linearGradient></defs><circle cx="40" cy="40" r="35" fill="rgba(17,12,34,.86)"/><circle cx="40" cy="40" r="35" fill="none" stroke="url(#duel-gold)" stroke-width="2.6"/><circle cx="40" cy="40" r="30" fill="none" stroke="#fff3cf" stroke-width=".9" opacity=".75"/>${[0, 90, 180, 270].map((a) => `<path transform="rotate(${a} 40 40)" d="M40 1 l4 4 l-4 4 l-4 -4 Z" fill="url(#duel-gold)" stroke="#130d26" stroke-width=".7"/>`).join('')}</svg><b></b><small>Round</small><em></em></div>
   <div class="said"></div>
   <div class="aim"><svg viewBox="0 0 96 96">${[45, 135, 225, 315].map(tick).join('')}<circle cx="48" cy="48" r="20"/></svg><div class="dot"></div></div>
-  <div class="ready">${chip('bolt', 'Fire', 'Left button')}${chip('ward', 'Ward', 'Right button')}${chip('wall', 'Wall', 'F')}${chip('blast', 'Blast', 'Q or wheel')}${chip('frost', 'Frost', 'Hold E')}${chip('dash', 'Dash', 'Shift')}</div>`;
+  <div class="soon">${SPELLS.map(nearOf).join('')}</div>`;
   document.body.appendChild(hud);
   const q = (s) => hud.querySelector(s);
-  const el = { name: q('.foe .name'), round: q('.round b'), rules: q('.round em'), boltKey: q('.ready [data-k="bolt"] small'), said: q('.said'), struck: q('.struck'), chill: q('.chill'), mark: q('.aim svg'), markRing: q('.aim circle'), ready: Object.fromEntries([...hud.querySelectorAll('.ready div')].map((d) => [d.dataset.k, d])) };
-  const every = { bolt: rules.fire.every, dash: rules.dash.every, ward: rules.ward.every, wall: rules.wall.every, blast: rules.blast.every, frost: rules.frost.every };
+  const el = { name: q('.foe .name'), round: q('.round b'), rules: q('.round em'), said: q('.said'), struck: q('.struck'), chill: q('.chill'), mark: q('.aim svg'), markRing: q('.aim circle') };
+
+  // --- the spells ---
+  // Each is shown twice. In its socket in the frame of your life: lit when it can be cast; dark while it cannot, its
+  // colour coming back round it, with the seconds left written on it when that is long; lit up and ringed with light
+  // while it is in use, with a line round its rim for how far it has gathered or how much of it is left; and a ring
+  // leaps from it as it comes back. And small under the middle of the view, where the eye is in a fight: only those
+  // that are not ready, and only the ones that are long enough gone to be worth knowing (a second of waiting after a
+  // lightning is learned by the hand).
+  const put = (e, name, v) => { const had = (e.vars ??= {}); if (had[name] !== v) { had[name] = v; e.style.setProperty(name, v); } };
+  const spells = SPELLS.map((s) => { const near = q(`.soon [data-k="${s.k}"]`); return { ...s, near, under: null, over: null, nums: [near.querySelector('b')], total: 0, was: 0, back: 9, lift: 0, said: '', shown: false, on: false }; });
+  const BACK = 0.34, WORTH = 1.5;
+  // The row of sockets, for the spells there are now: put together from the painted strip a socket's middle to the
+  // next one's, so that it is as long as they are many, and the medallions and what calls them set at each socket.
+  const S = FRAME.strip, strip = new Image(), sockets = q('.life.you .sockets'), under = q('.set.under'), over = q('.set.over'), gems = q('.life.you .gems');
+  let laid = null, parts = [];
+  const drawRow = () => {
+    if (!strip.complete || !strip.naturalWidth || !parts.length) return;
+    const c = sockets.getContext('2d'); c.clearRect(0, 0, sockets.width, sockets.height);
+    let x = 0; for (const [a, b] of parts) { c.drawImage(strip, a, 0, b - a, S.h, x, 0, b - a, S.h); x += b - a; }
+  };
+  strip.onload = drawRow; strip.src = 'ui/life-sockets.webp';
+  function lay(list) {
+    parts = list.length ? [S.start, ...list.slice(1).map((_, i) => S.joins[i % S.joins.length]), S.end] : [];
+    const long = parts.reduce((a, [x0, x1]) => a + x1 - x0, 0);
+    sockets.width = Math.max(1, long); sockets.height = S.h; sockets.style.width = FX(long); sockets.style.display = list.length ? '' : 'none';
+    drawRow();
+    under.innerHTML = ''; over.innerHTML = '';
+    let x = S.x + S.start[1];
+    for (const s of spells) { s.under = s.over = null; s.nums.length = 1; s.said = null; s.on = false; s.near.classList.remove('on'); }
+    list.forEach((s, i) => {
+      if (i) x += parts[i][1] - parts[i][0];
+      const at = `left:${FX(x)};top:${FY(S.y + S.cy)};--c:${s.c}`;
+      under.insertAdjacentHTML('beforeend', `<div class="sp" style="${at}">${artOf(s)}</div>`);
+      over.insertAdjacentHTML('beforeend', `<div class="sp" style="${at}">${saidOf(s, capOf(s, s.note && rules.spark.on ? s.note : ''))}</div>`);
+      s.under = under.lastElementChild; s.over = over.lastElementChild; s.nums.push(s.over.querySelector('b'));
+    });
+    gems.setAttribute('transform', `translate(${GEMS(list.length)} ${FRAME.border.foot + 50})`);
+  }
+  function drawSpells(dt, you) {
+    const shown = spells.filter((s) => !s.needs || rules[s.needs].on), key = `${shown.map((s) => s.k).join()} ${rules.spark.on}`;
+    if (key !== laid) { laid = key; lay(shown); }
+    for (const s of spells) {
+      const k = s.k, left = k === 'dash' ? (you.dashes > 0 ? 0 : you.wait.dash) : you.wait[s.wait ?? k];
+      // (how long it has to wait is taken from the wait itself, as it begins: the rules may be changed under it)
+      if (left > s.was + 1e-3) s.total = left; else if (left <= 0 && s.was > 0) s.back = 0;
+      s.was = left; s.back += dt;
+      if (!s.over) { if (s.shown) { s.shown = false; s.near.classList.remove('show'); } continue; }
+      const p = left > 0 ? 1 - left / Math.max(s.total, 1e-3) : 1;
+      // in use, and how far (the line round its rim)
+      let on = false, g = 0;
+      if (k === 'spark') on = you.hold >= 0 && you.hold < rules.fire.free;
+      else if (k === 'bolt') { on = you.hold >= 0 && (!rules.spark.on || you.hold >= rules.fire.free); g = on ? clamp(you.hold / rules.fire.full, 0, 1) : 0; }
+      else if (k === 'ward') { on = you.ward >= 0; g = on ? 1 - you.ward / rules.ward.lasts : 0; }
+      else if (k === 'blast') { on = you.gather >= 0; g = on ? you.gather : 0; }
+      else if (k === 'frost') { on = you.frost >= 0; g = on ? 1 - you.frost / rules.frost.lasts : 0; }
+      else if (k === 'dash') on = you.dash > 0;
+      s.lift += ((on ? 1 : 0) - s.lift) * Math.min(1, dt * 18);
+      const b = s.back < BACK ? s.back / BACK : 1, leap = 1 - out3(b);
+      const text = left > 0 && s.total >= 2 ? String(Math.ceil(left)) : '';
+      if (text !== s.said) { s.said = text; for (const n of s.nums) n.textContent = text; }
+      if (on !== s.on) { s.on = on; s.under.classList.toggle('on', on); }
+      const show = s.total >= WORTH && (left > 0 || b < 1);
+      if (show !== s.shown) { s.shown = show; s.near.classList.toggle('show', show); }
+      put(s.under, '--p', p.toFixed(3));
+      for (const e of [s.over, s.near]) {
+        if (e === s.near && !show) continue;
+        if (e === s.near) put(e, '--p', p.toFixed(3));
+        put(e, '--z', (1 + (e === s.near ? 0.3 : 0.12) * leap).toFixed(3));
+        put(e, '--f', (b < 1 ? 1 - b : 0).toFixed(3)); put(e, '--fs', (1 + 0.3 * out3(b)).toFixed(3));
+        put(e, '--g', g.toFixed(3)); put(e, '--ga', g > 0 ? '1' : '0');
+      }
+      put(s.over, '--h', Math.max(s.lift, b < 1 ? 1 - b : 0).toFixed(3));
+      if (show) put(s.near, '--o', (left > 0 ? 0.94 : 0.94 * (1 - b * b)).toFixed(3));
+    }
+  }
 
   // --- the lives: what is left, and over it for a moment what was just lost ---
   // (energy for the lives to have going through them: streaks of light and dark, drawn once, that join end to end)
@@ -175,7 +284,7 @@ export function createDuelHud({ rules, camera }) {
     x2.putImageData(im, 0, 0);
     hud.style.setProperty('--streak', `url(${c.toDataURL()})`);
   }
-  const lives = Object.fromEntries(['you', 'foe'].map((who) => [who, { root: q(`.life.${who}`), left: q(`.${who} .left`), lost: q(`.${who} .lost`), shine: q(`.${who} .shine`), edge: q(`.${who} .edge`), hp: q(`.${who} .hp`), gems: [...hud.querySelectorAll(`.${who} .gem`)], anchor: q(`.${who} svg`), was: rules.health, shown: rules.health, hold: 0, flash: 0, said: -1, won: -1 }]));
+  const lives = Object.fromEntries(['you', 'foe'].map((who) => [who, { root: q(`.life.${who}`), left: q(`.${who} .left`), lost: q(`.${who} .lost`), shine: q(`.${who} .shine`), edge: q(`.${who} .edge`), hp: q(`.${who} .hp`), gems: [...hud.querySelectorAll(`.${who} .gem`)], anchor: q(`.${who} .frame`), was: rules.health, shown: rules.health, hold: 0, flash: 0, said: -1, won: -1 }]));
   function life(who, hp, won, dt) {
     const L = lives[who];
     if (hp < L.was - 1e-3) { L.hold = 0.42; L.flash = 1; } else if (hp > L.was) { L.shown = hp; L.hold = 0; }
@@ -184,7 +293,8 @@ export function createDuelHud({ rules, camera }) {
     // (what was lost waits, then burns down quickly at first and gently at the end)
     if (L.hold <= 0) L.shown = Math.max(hp, L.shown - Math.max(18, (L.shown - hp) * 5) * dt);
     L.flash = Math.max(0, L.flash - dt * 5);
-    const long = (v) => `${(100 * clamp(v / rules.health, 0, 1)).toFixed(2)}%`;
+    const W0 = FRAME.window, L0 = FRAME.life, from = 100 * (L0.x0 - W0.x0) / (W0.x1 - W0.x0), span = 100 * (L0.x1 - L0.x0) / (W0.x1 - W0.x0);
+    const long = (v) => `${(from + span * clamp(v / rules.health, 0, 1)).toFixed(2)}%`;
     L.left.style.width = long(hp); L.lost.style.width = long(L.shown); L.shine.style.width = long(L.shown);
     L.shine.style.opacity = (0.95 * L.flash).toFixed(3);
     // (a bright line with a glow at the end of what is left)
@@ -264,8 +374,8 @@ export function createDuelHud({ rules, camera }) {
       if (n.hold <= 0) n.gone += dt;
       const lasts = 0.62;
       if (n.gone >= lasts) { n.on = false; n.e.style.opacity = 0; continue; }
-      // (where it is: over the place it landed, or by your own life for what you took)
-      if (n.who === 'you' && n.word === undefined) { const r = lives.you.anchor.getBoundingClientRect(); spot.x = r.left + r.width * (92 + 488 * clamp(lives.you.was / rules.health, 0.1, 1)) / 606 + 8; spot.y = r.top + r.height * 1.3; } else onScreen(n.at, spot);
+      // (where it is: over the place it landed, or past the tip of your own life for what you took)
+      if (n.who === 'you' && n.word === undefined) { const r = lives.you.anchor.getBoundingClientRect(); spot.x = r.right + r.height * 0.3; spot.y = r.top + r.height * 0.5; } else onScreen(n.at, spot);
       // (it lands with a pop that goes past its size and comes back; struck again, a smaller one)
       const pop = n.struck < 0.2 ? 1 + n.bump * 0.34 * (1 - n.struck / 0.2) * (n.age < 0.2 ? 1 : 0.8) : 1, arrive = n.age < 0.14 ? back(n.age / 0.14) : 1;
       const g = n.gone / lasts, rise = 62 * out3(g) * clamp(innerHeight / 900, 0.72, 1.5);
@@ -299,16 +409,12 @@ export function createDuelHud({ rules, camera }) {
       el.name.textContent = game.rival ?? (mind.asleep ? 'Rival · still (T)' : mind.calm ? 'Rival · calm (T)' : 'Rival');
       el.round.textContent = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][game.round - 1] ?? game.round;
       // (which rules are being tried, and what the left button does by them)
-      if (el.rules.textContent !== game.rules) { el.rules.textContent = game.rules; el.boltKey.textContent = rules.spark.on ? 'Tap: lightning' : 'Left button'; }
+      if (el.rules.textContent !== game.rules) el.rules.textContent = game.rules;
       const said = game.phase === 'ready' ? `Round ${game.round}` : game.phase === 'over' ? (foe.dead ? 'Round won' : 'Round lost') : game.phase === 'done' ? (game.won.you > game.won.foe ? 'You win' : 'You lose') : '';
       if (said) el.said.textContent = said;
       el.said.classList.toggle('on', Boolean(said));
       el.struck.style.opacity = game.hurt * 0.8; el.chill.style.opacity = you.chilled > 0 ? 0.7 : 0;
-      for (const [k, d] of Object.entries(el.ready)) {
-        // (dashes: how many are left, and the next one coming back)
-        if (k === 'dash') { d.classList.toggle('wait', you.dashes === 0); d.querySelector('small').textContent = rules.dash.charges > 1 ? `Shift · ${you.dashes}` : 'Shift'; d.lastElementChild.style.width = you.dashes >= rules.dash.charges ? '100%' : `${100 * (1 - Math.min(1, you.wait.dash / rules.dash.every))}%`; continue; }
-        const left = you.wait[k]; d.classList.toggle('wait', left > 0); d.lastElementChild.style.width = `${100 * (1 - Math.min(1, left / (k === 'bolt' && rules.spark.on ? rules.spark.every : every[k])))}%`;
-      }
+      drawSpells(dt, you);
       drawMark(dt, biting);
       drawNumbers(dt);
     },
