@@ -57,6 +57,8 @@ export class Walker {
       if (this.grounded) this.spare = kit.airJumps;
       if (this.asked > 0 && this.grounded && !this.hang) { this.vel.y = kit.jump; this.grounded = false; this.air = 0; this.asked = 0; }
       else if (inp.jump && !this.grounded && this.spare > 0 && !this.hang) { this.vel.y = kit.airJump; this.spare--; this.steps++; this.asked = 0; }
+      // (the ground gone from under them, as off the edge of something stood on: they fall)
+      if (this.grounded && f.y - g > 0.8) { this.grounded = false; this.air = 0; this.vel.y = 0; }
       if (this.grounded) f.y = g;
       else {
         this.air += dt;

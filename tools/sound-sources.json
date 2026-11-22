@@ -198,5 +198,33 @@
   "wardzap": {
     "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/David%20Dumais%20Audio%20-%20Electricity%20Magic%201/Magic_Spells_CastShort_Electricity_General08.wav",
     "bytes": 513958
+  },
+  "zap": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Gamemaster%20Audio%20-%20Magic%20and%20Spell%20Sounds/electric_surge_blast_04.wav",
+    "bytes": 1106662
+  },
+  "crack": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Hear%20and%20Now%20Sound%20-%20High%20Voltage%20Electricity%20-%20The%20Essential%20Collection/High%20Voltage%20Electric%20Arcs%202.wav",
+    "bytes": 6457058
+  },
+  "shock": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Hear%20and%20Now%20Sound%20-%20High%20Voltage%20Electricity%20-%20The%20Essential%20Collection/Damp%20Electric%20Shock%208.wav",
+    "bytes": 7702640
+  },
+  "thunder": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Soundrangers%20%3F%20Thunder/thunder_strike_03.wav",
+    "bytes": 8872994
+  },
+  "rockup": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/PMSFX%20-%20Rocky%20Impacts/PM_RI_Designed_19%20Rocks%20Impact%20Hit%20Big%20LFE%20Heavy%20Designed.wav",
+    "bytes": 2822578
+  },
+  "rockbreak": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/PMSFX%20-%20Rocky%20Impacts/PM_RI_Designed_7%20Rocks%20Impact%20Hit%20Big%20LFE%20Heavy%20Designed.wav",
+    "bytes": 2065244
+  },
+  "rockhit": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/PMSFX%20-%20Rocky%20Impacts/PM_RI_Source_53%20Rocks%20Impact%20Hit%20Single%20Stone.wav",
+    "bytes": 1833390
   }
 }

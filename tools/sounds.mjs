@@ -75,6 +75,13 @@ export const SOUNDS = [
   { id: 'wardup', what: 'A ward going up: a short rush of air', length: 0.9, year: 2020, library: 'David Dumais Audio - Air Magic 1', file: 'Magic_Spells_Impact_Air24.wav' },
   { id: 'wardhit', what: 'A spell stopped by a ward: a blow of energy on it', length: 1.3, year: 2020, library: 'David Dumais Audio - Electricity Magic 1', file: 'Magic_Spells_Impact_Electricity25.wav' },
   { id: 'wardzap', what: 'A spell sent back by a ward: a crack of it', length: 1.0, year: 2020, library: 'David Dumais Audio - Electricity Magic 1', file: 'Magic_Spells_CastShort_Electricity_General08.wav' },
+  { id: 'zap', what: 'Lightning let go: a surge of it', from: 0.24, length: 0.95, year: 2018, library: 'Gamemaster Audio - Magic and Spell Sounds', file: 'electric_surge_blast_04.wav' },
+  { id: 'crack', what: 'Lightning: the snap of a high-voltage arc', from: 5.79, length: 0.24, year: 2018, library: 'Hear and Now Sound - High Voltage Electricity - The Essential Collection', file: 'High Voltage Electric Arcs 2.wav' },
+  { id: 'shock', what: 'Lightning crawling over whoever it struck: a buzzing shock', from: 8.4, length: 0.6, year: 2018, library: 'Hear and Now Sound - High Voltage Electricity - The Essential Collection', file: 'Damp Electric Shock 8.wav' },
+  { id: 'thunder', what: 'Lightning: the crack of thunder under it', from: 0.58, length: 0.9, year: 2018, library: 'Soundrangers - Thunder', file: 'thunder_strike_03.wav' },
+  { id: 'rockup', what: 'A wall of stone thrown up out of the ground: a great blow of rock', length: 1.2, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Designed_19 Rocks Impact Hit Big LFE Heavy Designed.wav' },
+  { id: 'rockbreak', what: 'A wall of stone knocked down: rock struck hard, three times over', length: 1.4, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Designed_7 Rocks Impact Hit Big LFE Heavy Designed.wav' },
+  { id: 'rockhit', what: 'A spell striking a wall of stone: one stone struck', length: 0.6, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Source_53 Rocks Impact Hit Single Stone.wav' },
   { id: 'knock', what: 'A spell stopped by a ward: a dull knock of metal', year: 2015, library: 'Timothy McHugh - Gorification [HD]', file: 'gore - large metal knife muted ring - 34.wav' },
 ];
 

@@ -157,11 +157,11 @@ if (sound && !capture) {
 if (sound && spells) spells.hear = (what, o) => sound.cue(what, o);
 
 // The duel: you and the other wizard, by the same rules.
-const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm'), asleep: q.has('asleep') }) : null;
+const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm'), asleep: q.has('asleep'), set: q.get('rules') ?? 'duel' }) : null;
 // Another player to fight, where the game is played on Patch (net.js); what the page does about it is said further down.
 let onNet = null;
 const net = duel ? createNet({ duel, onChange: (s) => onNet?.(s) }) : null;
-if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.style.bottom = '11.5vh'; if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this'; }
+if (duel) { document.getElementById('spells').hidden = true; const h = document.getElementById('hint'); if (h) h.style.bottom = '11.5vh'; if (h) h.innerHTML = 'WASD move &middot; Space jumps, again in the air &middot; Shift dashes, upward with Space<br>Left button throws fire, hold for more &middot; Right button wards &middot; F raises a wall &middot; Q or the wheel sets an explosion &middot; hold E for frost &middot; T calms or stills the rival &middot; V changes the view &middot; P pauses &middot; H hides this<br>5 6 7 8 9 0 change the rules'; }
 
 // The one clock. Everything that moves is a function of it; `pace` is how fast it runs (1 as a rule).
 const clock = { pace: 1 };
@@ -343,10 +343,25 @@ if (!capture) {
       : s.phase === 'waiting' ? (s.mode === 'quick' ? `<p>Looking for a rival</p>${b('back', 'Back', true)}`
         : `<p>Send your friend the link</p>${b('copy', copied?.copied ? 'Link copied' : 'Copy link')}${copied && !copied.copied ? `<p class="link">${copied.link}</p>` : ''}${b('back', 'Back', true)}`)
       : `${s.why ? `<p>${WHY[s.why] ?? 'Could not connect'}</p>` : ''}${b('friend', 'Play a friend')}${b('quick', 'Quick match')}${b('practise', 'Practise')}`;
+    // (the rules being tried: picked here by whoever makes the room, or practises)
+    if (s.phase !== 'joining') lobby.innerHTML += `<div class="rules"><p>Rules</p>${Object.entries(duel.sets).map(([k, v]) => `<button data-rules="${k}" class="quiet${k === rulesKey ? ' on' : ''}">${v.name}</button>`).join('')}</div>`;
   };
+  // Which rules: kept from one visit to the next; in a duel, the keys 5 6 7 8 9 0 change them (the room's maker's do, for both).
+  const KEYS = { Digit5: 'duel', Digit6: 'blast', Digit7: 'now', Digit8: 'ring', Digit9: 'fade', Digit0: 'spark' };
+  let rulesKey = q.get('rules') ?? 'duel';
+  try { if (!q.has('rules')) rulesKey = localStorage.getItem('duel-rules-3') ?? 'duel'; } catch { /* nowhere to keep it */ }
+  if (!duel?.sets[rulesKey]) rulesKey = 'duel';
+  const pickRules = (key) => {
+    rulesKey = key;
+    try { localStorage.setItem('duel-rules-3', key); } catch { /* nowhere to keep it */ }
+    if (net.playing) net.setRules(key); else { net.setRules(key); duel.again(key); }
+    draw();
+  };
+  if (duel) { net.setRules(rulesKey); duel.use(rulesKey); }
   lobby?.addEventListener('click', (e) => {
-    const act = e.target.closest?.('button')?.dataset.do;
-    if (act === 'practise') start(false);
+    const act = e.target.closest?.('button')?.dataset.do, rules = e.target.closest?.('button')?.dataset.rules;
+    if (rules) pickRules(rules);
+    else if (act === 'practise') start(false);
     else if (act === 'friend') { copied = null; net.friend(); }
     else if (act === 'quick') net.quick();
     else if (act === 'back') net.leave();
@@ -376,6 +391,8 @@ if (!capture) {
     if (!begun) { if (!menu && !['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
     if (e.code === 'KeyP') setPaused(!paused);
     if (e.code === 'KeyV' && me) third = !third;
+    // (which rules: against the game's own rival, anyone's keys; against a player, the room's maker's)
+    if (duel && KEYS[e.code] && !e.repeat && (!net.playing || net.state.maker)) pickRules(KEYS[e.code]);
   });
   addEventListener('mousedown', () => { useDevice('keys'); if (!begun) { if (!menu) start(false); } else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } else if (net?.playing && !locked) dom.requestPointerLock?.()?.catch?.(() => {}); });
   // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)

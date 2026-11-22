@@ -46,6 +46,9 @@ try {
   await A.f.evaluate(() => document.querySelector('#lobby button[data-do=friend]').click());
   check('A is waiting in a room', await until(A, () => window.lab.net.state.phase === 'waiting'), await A.f.evaluate(() => window.lab.net.state.code));
   await A.f.evaluate(() => document.querySelector('#lobby button[data-do=copy]').click());
+  check('the rules a room is made with, unless others are picked: the ring, with lightning', await A.f.evaluate(() => window.lab.net.rules === 'duel' && window.lab.duel.game.rules === 'Ring + lightning' && document.querySelector('#lobby button[data-rules].on')?.dataset.rules === 'duel'));
+  // (what follows was written for fire that a tap throws: A picks the rules with no lightning in them, before B is in)
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-rules=now]').click());
   await sleep(400);
   await shot(A, 'A: waiting for a friend');
   const link = await A.f.evaluate(async () => (await window.lab.net.invite()).link);
@@ -154,6 +157,76 @@ try {
   check("A's frost wore B down, and both pages say the same", b.you.hp < 100 && Math.abs(a.foe.hp - b.you.hp) <= 1, `B has ${b.you.hp}; A thinks B has ${a.foe.hp}`);
   check('A was told it was biting', await A.f.evaluate(() => window.lab.duel.game.heard.includes('bite on')));
   check('B was chilled', await B2.f.evaluate(() => window.lab.duel.you.chilled > 0));
+  // The rules being tried: the room's maker (A) changes them with a key, and the match begins again for both by the
+  // new ones; the other player's keys change nothing. Then lightning, across the two pages.
+  const rulesOf = (x) => x.f.evaluate(() => { const D = window.lab.duel; return { name: D.game.rules, round: D.game.round, won: `${D.game.won.you}-${D.game.won.foe}`, phase: D.game.phase, hp: [D.you.hp, D.foe.hp], lightning: D.rules.spark.on, maker: window.lab.net.state.maker }; });
+  let ra = await rulesOf(A), rb = await rulesOf(B2);
+  check('both began by the same rules, and only A made the room', ra.name === 'As now' && rb.name === 'As now' && ra.maker && !rb.maker, `A: ${ra.name}, B: ${rb.name}`);
+  await B2.f.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit8' })));
+  await sleep(500);
+  ra = await rulesOf(A); rb = await rulesOf(B2);
+  check("B's key changes nothing", ra.name === 'As now' && rb.name === 'As now' && ra.round === 2 && rb.round === 2);
+  await A.f.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit0' })));
+  await sleep(700);
+  ra = await rulesOf(A); rb = await rulesOf(B2);
+  check("A's key begins the match again for both, by the new rules", ra.name === 'Lightning' && rb.name === 'Lightning' && ra.round === 1 && rb.round === 1 && ra.won === '0-0' && rb.won === '0-0' && ra.phase === 'ready' && rb.phase === 'ready' && ra.lightning && rb.lightning, `A: ${JSON.stringify(ra)}; B: ${JSON.stringify(rb)}`);
+  await shot(B2, 'B: the match begun again, by other rules');
+  check('and its first round begins on both, both whole', (await until(A, () => window.lab.duel.game.phase === 'fight', 6000)) && (await until(B2, () => window.lab.duel.game.phase === 'fight', 6000)) && (await rulesOf(A)).hp.join() === '100,100' && (await rulesOf(B2)).hp.join() === '100,100');
+  await sleep(600);
+  // (the middle of A's view is put on B: turned, a few times over, by as much as it is off)
+  const off = await A.f.evaluate(async () => {
+    const L = window.lab, D = L.duel, cam = L.camera, dir = new L.THREE.Vector3(), to = new L.THREE.Vector3();
+    const frames = (n) => new Promise((r) => { const go = () => (n-- > 0 ? requestAnimationFrame(go) : r()); go(); });
+    const el = async () => { await frames(2); cam.getWorldDirection(dir); return Math.asin(dir.y); };
+    const e0 = await el(); L.walker.pitch += 0.05; const sign = Math.sign((await el()) - e0) || 1; L.walker.pitch -= 0.05;
+    for (let k = 0; k < 8; k++) { const e = await el(); to.copy(D.foe.chest).sub(cam.position); let turn = Math.atan2(to.x, to.z) - Math.atan2(dir.x, dir.z); turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2; L.walker.yaw += turn; L.walker.pitch += sign * (Math.asin(to.y / to.length()) - e); }
+    await frames(2);
+    return D.you.wants.at.distanceTo(D.foe.chest);
+  });
+  // B holds fire; A's tap is lightning
+  await B2.f.evaluate(() => window.lab.duel.press('bolt', true));
+  await sleep(700);
+  await A.f.evaluate(() => window.lab.duel.press('bolt', true));
+  await sleep(60);
+  await A.f.evaluate(() => window.lab.duel.press('bolt', false));
+  await sleep(120); await shot(B2, "B: A's lightning");
+  await sleep(500);
+  const heldAfter = await B2.f.evaluate(() => { const D = window.lab.duel, h = D.you.hold; D.press('bolt', false); return h; });
+  a = await tell(A); b = await tell(B2);
+  check("A's lightning took from B at once, and both pages say the same", b.you.hp === 92 && a.foe.hp === 92, `B has ${b.you.hp}; A thinks B has ${a.foe.hp}; A's aim was ${off.toFixed(2)} m off B`);
+  check('A was told of the hit, and B saw the stroke and felt it', a.heard.some((h) => h.startsWith('hit')) && a.heard.includes('you spark on') && b.heard.includes('foe spark on') && b.heard.some((h) => h.startsWith('struck')), `A: ${a.heard.join(', ')} | B: ${b.heard.join(', ')}`);
+  // (B's button is still down, so a new fire has begun since: but not the one that had been growing for 0.7 s and more)
+  check('and the fire B held was lost', heldAfter < 0.5, `B's fire has been held ${heldAfter.toFixed(2)} s, not the 1.4 s it would have been`);
+  await sleep(1200);
+  // A wall of stone: raised by A, it stands on B's page too; B's lightning at A stops at it, and both pages agree on
+  // what the wall has left (it is A's page that says)
+  const wallsOf = (x) => x.f.evaluate(() => window.lab.duel.walls.list.filter((w) => w.on).map((w) => ({ id: w.id, hp: w.hp, who: w.who.who, solid: w.solid })));
+  await A.f.evaluate(() => window.lab.duel.press('wall', true));
+  await sleep(700);
+  let wa = await wallsOf(A), wb = await wallsOf(B2);
+  check('A raises a wall, and B has it too', wa.length === 1 && wb.length === 1 && wa[0].id === wb[0].id && wa[0].who === 'you' && wb[0].who === 'foe' && wb[0].solid, `A: ${JSON.stringify(wa)}; B: ${JSON.stringify(wb)}`);
+  await B2.f.evaluate(async () => {
+    const L = window.lab, D = L.duel, cam = L.camera, dir = new L.THREE.Vector3(), to = new L.THREE.Vector3();
+    const frames = (n) => new Promise((r) => { const go = () => (n-- > 0 ? requestAnimationFrame(go) : r()); go(); });
+    const el = async () => { await frames(2); cam.getWorldDirection(dir); return Math.asin(dir.y); };
+    const e0 = await el(); L.walker.pitch += 0.05; const sign = Math.sign((await el()) - e0) || 1; L.walker.pitch -= 0.05;
+    for (let k = 0; k < 8; k++) { const e = await el(); to.copy(D.foe.chest).sub(cam.position); let turn = Math.atan2(to.x, to.z) - Math.atan2(dir.x, dir.z); turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2; L.walker.yaw += turn; L.walker.pitch += sign * (Math.asin(to.y / to.length()) - e); }
+    await frames(2);
+  });
+  const hpA = (await tell(A)).you.hp;
+  await B2.f.evaluate(() => window.lab.duel.press('bolt', true));
+  await sleep(60);
+  await B2.f.evaluate(() => window.lab.duel.press('bolt', false));
+  await sleep(600);
+  wa = await wallsOf(A); wb = await wallsOf(B2);
+  check("B's lightning stops at it: A takes nothing, and both pages say what the wall has left", (await tell(A)).you.hp === hpA && wa[0]?.hp === 52 && wb[0]?.hp === 52, `A had ${hpA}, has ${(await tell(A)).you.hp}; the wall, on A: ${wa[0]?.hp}, on B: ${wb[0]?.hp}`);
+  await shot(B2, "B: A's wall, struck by B's lightning");
+  // (and key 5 is the ring with lightning, for both)
+  await A.f.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit5' })));
+  await sleep(700);
+  ra = await rulesOf(A); rb = await rulesOf(B2);
+  const ringOf = (x) => x.f.evaluate(() => window.lab.duel.rules.arena.r);
+  check("A's key 5: the ring with lightning, on both", ra.name === 'Ring + lightning' && rb.name === 'Ring + lightning' && ra.lightning && rb.lightning && (await ringOf(A)) === 15 && (await ringOf(B2)) === 15 && ra.round === 1 && rb.round === 1, `A: ${JSON.stringify(ra)}; B: ${JSON.stringify(rb)}`);
   // B leaves: A is told, and is back at the title
   await B2.p.context().close();
   check('A is told B has left', await until(A, () => window.lab.net.state.phase === 'idle' && window.lab.net.state.why === 'left', 8000), JSON.stringify((await tell(A)).net));

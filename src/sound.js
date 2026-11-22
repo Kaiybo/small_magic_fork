@@ -886,6 +886,46 @@ export function createSound({ offline = 0 } = {}) {
     // (and what lands on you: heavy and dull, with none of the brightness of your own; `fallen`: the one that ends you)
     if (what === 'struck') { const h = o.hard; duck(at, 0.45, 0.35); play('struck', { at, gain: 0.45 + 0.25 * h, rate: 0.95 - 0.2 * h, to: head }); play('thump', { at, gain: 0.3 + 0.35 * h, rate: 0.75, to: head }); return; }
     if (what === 'fallen') { duck(at, 0.3, 1.1); play('struck', { at, gain: 0.7, rate: 0.6, to: head }); play('thump', { at, gain: 0.7, rate: 0.55, to: head }); return; }
+    // Lightning (a duel): the snap of the arc, the surge of it, and a short crack of thunder under them for its
+    // weight, together and at once. Another's is heard from where they stand, and quieter the further off.
+    if (what === 'spark') {
+      const { pan, near } = o.mine ? { pan: 0, near: 1 } : hear(o.p), level = o.mine ? 1 : 0.35 + 0.65 * near;
+      play('crack', { at, gain: 0.6 * level, pan: pan * 0.6 });
+      play('zap', { at, gain: 0.44 * level, rate: 1.1, pan: pan * 0.6, air: 0.2 });
+      play('thunder', { at, gain: 0.2 * level, rate: 1.2, pan: pan * 0.4, shape: [[0, 1], [0.2, 0.55], [0.7, 0.001]] });
+      return;
+    }
+    // A wall of stone (a duel), heard from where it is, quieter the further off. Up: a great blow of rock as it breaks
+    // the ground, a low thud under that, stone grinding as the slabs come, and loose rock settling after. Struck: one
+    // stone knocked, and masonry breaking with it if it was struck hard. Going back down: the grinding, and what falls
+    // from it. Knocked down: rock struck three times over, a slide of it, and the dust.
+    if (what === 'wall') {
+      const { pan, near } = hear(o.p), level = 0.3 + 0.7 * near, pn = pan * 0.7;
+      if (o.what === 'up') {
+        play('rockup', { at, gain: 0.7 * level, pan: pn });
+        play('slam', { at, gain: 0.3 * level, rate: 0.8, pan: pn });
+        play('grind', { at, gain: 0.5 * level, rate: 1.25, pan: pn, from: 2, shape: [[0, 0.3], [0.12, 1], [0.4, 0.5], [0.75, 0.001]] })?.stop(at + 0.85);
+        play('rubble', { at: at + 0.15, gain: 0.22 * level, rate: 1.1, pan: pn, shape: [[0, 1], [0.5, 0.6], [1.6, 0.001]] });
+      } else if (o.what === 'hit') {
+        const h = o.hard ?? 0.5;
+        play('rockhit', { at, gain: (0.6 + 0.4 * h) * level, rate: 1.05 - 0.2 * h, pan: pn });
+        if (h > 0.45) play('bricks', { at, gain: 0.28 * h * level, rate: 1.1, pan: pn, shape: [[0, 1], [0.4, 0.5], [1.2, 0.001]] });
+      } else if (o.what === 'down') {
+        play('grind', { at, gain: 0.85 * level, pan: pn, from: 5, shape: [[0, 0.2], [0.2, 1], [0.7, 0.6], [1.1, 0.001]] })?.stop(at + 1.2);
+        play('dust', { at: at + 0.2, gain: 0.55 * level, pan: pn });
+      } else {
+        play('rockbreak', { at, gain: 0.7 * level, pan: pn });
+        play('rubble', { at: at + 0.1, gain: 0.5 * level, pan: pn, shape: [[0, 1], [1.2, 0.7], [3, 0.001]] });
+        play('dust', { at: at + 0.5, gain: 0.4 * level, pan: pn });
+      }
+      return;
+    }
+    // (and whoever it struck: it buzzes over them for as long as it crawls)
+    if (what === 'shocked') {
+      const { pan, near } = o.mine ? { pan: 0, near: 1 } : hear(o.p), level = o.mine ? 1 : 0.4 + 0.6 * near;
+      play('shock', { at: at + 0.03, gain: 0.4 * level, rate: 1.1, pan: pan * 0.7, shape: [[0, 1], [0.25, 0.7], [0.5, 0.001]] });
+      return;
+    }
     if (what === 'fireBurst') hushed(5 + 6 * o.big, 6 + 6 * o.big); else if (what === 'windThrow') hushed(3, 5);
     if (what === 'fireThrow') {
       // thrown: a rush of flame leaving, and the kick of it

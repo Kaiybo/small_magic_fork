@@ -22,6 +22,7 @@ const INK = {
   fire: ['#fffef2', '#ffeaa6', '#ffb53c', 'rgba(255,170,60,.6)'],
   blast: ['#fffaf0', '#ffd492', '#ff7d3d', 'rgba(255,110,40,.65)'],
   frost: ['#ffffff', '#c6edff', '#6fc8ff', 'rgba(120,200,255,.55)'],
+  spark: ['#ffffff', '#dfe6ff', '#9aa8ff', 'rgba(150,160,255,.6)'],
   slain: ['#ffffff', '#ffe9a6', '#ffb62e', 'rgba(255,200,90,.75)'],
   taken: ['#ffe1d8', '#ff7a66', '#d92b2b', 'rgba(255,60,50,.5)'],
   word: ['#ffffff', '#d7ecff', '#9fc9ee', 'rgba(140,190,255,.45)'],
@@ -79,6 +80,7 @@ const CSS = `
   #duel .round svg { display: block; width: 100%; height: auto; filter: drop-shadow(0 calc(var(--u) * 2) calc(var(--u) * 5) rgba(6,4,16,.65)); }
   #duel .round b { position: absolute; left: 0; right: 0; top: calc(var(--u) * 24); font-size: calc(var(--u) * 26); line-height: 1; font-weight: 700; letter-spacing: .04em; }
   #duel .round small { display: block; margin-top: calc(var(--u) * 3); font-size: calc(var(--u) * 10.5); letter-spacing: .26em; text-transform: uppercase; opacity: .85; }
+  #duel .round em { display: block; margin-top: calc(var(--u) * 5); margin-left: -100%; margin-right: -100%; font-style: normal; font-size: calc(var(--u) * 12.5); letter-spacing: .2em; text-transform: uppercase; color: #fff3cf; white-space: nowrap; }
   #duel .said { position: absolute; top: 27%; left: 0; right: 0; text-align: center; font-size: clamp(28px, 5.4vh, 64px); letter-spacing: .2em; text-transform: uppercase; color: #f1d9a4; opacity: 0; transition: opacity .25s; text-shadow: 0 2px 14px rgba(6,4,16,.85); }
   #duel .said.on { opacity: 1; }
   #duel .aim { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
@@ -142,14 +144,14 @@ export function createDuelHud({ rules, camera }) {
   hud.innerHTML = `<style>${CSS}</style>
   <div class="chill"></div><div class="struck"></div>
   ${lifeOf('you', 'You')}${lifeOf('foe', 'Rival')}
-  <div class="round"><svg viewBox="0 0 80 80"><defs><linearGradient id="duel-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff8dc"/><stop offset=".3" stop-color="#f3d58c"/><stop offset=".62" stop-color="#c99a45"/><stop offset="1" stop-color="#7d5a22"/></linearGradient></defs><circle cx="40" cy="40" r="35" fill="rgba(17,12,34,.86)"/><circle cx="40" cy="40" r="35" fill="none" stroke="url(#duel-gold)" stroke-width="2.6"/><circle cx="40" cy="40" r="30" fill="none" stroke="#fff3cf" stroke-width=".9" opacity=".75"/>${[0, 90, 180, 270].map((a) => `<path transform="rotate(${a} 40 40)" d="M40 1 l4 4 l-4 4 l-4 -4 Z" fill="url(#duel-gold)" stroke="#130d26" stroke-width=".7"/>`).join('')}</svg><b></b><small>Round</small></div>
+  <div class="round"><svg viewBox="0 0 80 80"><defs><linearGradient id="duel-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff8dc"/><stop offset=".3" stop-color="#f3d58c"/><stop offset=".62" stop-color="#c99a45"/><stop offset="1" stop-color="#7d5a22"/></linearGradient></defs><circle cx="40" cy="40" r="35" fill="rgba(17,12,34,.86)"/><circle cx="40" cy="40" r="35" fill="none" stroke="url(#duel-gold)" stroke-width="2.6"/><circle cx="40" cy="40" r="30" fill="none" stroke="#fff3cf" stroke-width=".9" opacity=".75"/>${[0, 90, 180, 270].map((a) => `<path transform="rotate(${a} 40 40)" d="M40 1 l4 4 l-4 4 l-4 -4 Z" fill="url(#duel-gold)" stroke="#130d26" stroke-width=".7"/>`).join('')}</svg><b></b><small>Round</small><em></em></div>
   <div class="said"></div>
   <div class="aim"><svg viewBox="0 0 96 96">${[45, 135, 225, 315].map(tick).join('')}<circle cx="48" cy="48" r="20"/></svg><div class="dot"></div></div>
-  <div class="ready">${chip('bolt', 'Fire', 'Left button')}${chip('ward', 'Ward', 'Right button')}${chip('blast', 'Blast', 'Q or wheel')}${chip('frost', 'Frost', 'Hold E')}${chip('dash', 'Dash', 'Shift')}</div>`;
+  <div class="ready">${chip('bolt', 'Fire', 'Left button')}${chip('ward', 'Ward', 'Right button')}${chip('wall', 'Wall', 'F')}${chip('blast', 'Blast', 'Q or wheel')}${chip('frost', 'Frost', 'Hold E')}${chip('dash', 'Dash', 'Shift')}</div>`;
   document.body.appendChild(hud);
   const q = (s) => hud.querySelector(s);
-  const el = { name: q('.foe .name'), round: q('.round b'), said: q('.said'), struck: q('.struck'), chill: q('.chill'), mark: q('.aim svg'), markRing: q('.aim circle'), ready: Object.fromEntries([...hud.querySelectorAll('.ready div')].map((d) => [d.dataset.k, d])) };
-  const every = { bolt: rules.fire.every, dash: rules.dash.every, ward: rules.ward.every, blast: rules.blast.every, frost: rules.frost.every };
+  const el = { name: q('.foe .name'), round: q('.round b'), rules: q('.round em'), boltKey: q('.ready [data-k="bolt"] small'), said: q('.said'), struck: q('.struck'), chill: q('.chill'), mark: q('.aim svg'), markRing: q('.aim circle'), ready: Object.fromEntries([...hud.querySelectorAll('.ready div')].map((d) => [d.dataset.k, d])) };
+  const every = { bolt: rules.fire.every, dash: rules.dash.every, ward: rules.ward.every, wall: rules.wall.every, blast: rules.blast.every, frost: rules.frost.every };
 
   // --- the lives: what is left, and over it for a moment what was just lost ---
   // (energy for the lives to have going through them: streaks of light and dark, drawn once, that join end to end)
@@ -296,6 +298,8 @@ export function createDuelHud({ rules, camera }) {
       life('you', you.hp, game.won.you, dt); life('foe', foe.hp, game.won.foe, dt);
       el.name.textContent = game.rival ?? (mind.asleep ? 'Rival · still (T)' : mind.calm ? 'Rival · calm (T)' : 'Rival');
       el.round.textContent = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][game.round - 1] ?? game.round;
+      // (which rules are being tried, and what the left button does by them)
+      if (el.rules.textContent !== game.rules) { el.rules.textContent = game.rules; el.boltKey.textContent = rules.spark.on ? 'Tap: lightning' : 'Left button'; }
       const said = game.phase === 'ready' ? `Round ${game.round}` : game.phase === 'over' ? (foe.dead ? 'Round won' : 'Round lost') : game.phase === 'done' ? (game.won.you > game.won.foe ? 'You win' : 'You lose') : '';
       if (said) el.said.textContent = said;
       el.said.classList.toggle('on', Boolean(said));
@@ -303,7 +307,7 @@ export function createDuelHud({ rules, camera }) {
       for (const [k, d] of Object.entries(el.ready)) {
         // (dashes: how many are left, and the next one coming back)
         if (k === 'dash') { d.classList.toggle('wait', you.dashes === 0); d.querySelector('small').textContent = rules.dash.charges > 1 ? `Shift · ${you.dashes}` : 'Shift'; d.lastElementChild.style.width = you.dashes >= rules.dash.charges ? '100%' : `${100 * (1 - Math.min(1, you.wait.dash / rules.dash.every))}%`; continue; }
-        const left = you.wait[k]; d.classList.toggle('wait', left > 0); d.lastElementChild.style.width = `${100 * (1 - Math.min(1, left / every[k]))}%`;
+        const left = you.wait[k]; d.classList.toggle('wait', left > 0); d.lastElementChild.style.width = `${100 * (1 - Math.min(1, left / (k === 'bolt' && rules.spark.on ? rules.spark.every : every[k])))}%`;
       }
       drawMark(dt, biting);
       drawNumbers(dt);

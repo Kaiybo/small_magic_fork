@@ -115,11 +115,18 @@ export function createPaint(air) {
   leafDepth.customProgramCacheKey = () => 'leaf-depth';
 
   // --- solid things ---
-  const solid = shadowed(air, {
-    key: 'solid',
-    vertexPars: 'attribute vec3 tint; attribute vec4 kind; attribute float tree; attribute float part; flat varying vec4 vTree; varying vec3 vRest; varying vec3 vNw; varying vec3 vTint; flat varying vec4 vKind; varying vec3 vWorld;',
-    vertex: '#include <begin_vertex>\n  transformed = partAt(part, transformed); vRest = position; vNw = partTurn(part, normalize(mat3(modelMatrix) * normal)); vTint = tint; vKind = kind; vWorld = transformed; vTree = texture2D(tTrees, vec2((tree + 0.5) / 64.0, 0.5));',
-    fragmentPars: CELLS + 'varying vec3 vRest; varying vec3 vNw; varying vec3 vTint; flat varying vec4 vKind; flat varying vec4 vTree; varying vec3 vWorld;',
+  // (`moved`: the same paint for rock that is moved about after it is made, each piece its own mesh or one of many
+  // of the same: where it is in the world is worked out from where its mesh is. Such rock can be cracked (`uCrack`,
+  // 0 to 1), and has the earth it came up through still on its foot)
+  const solidOf = (moved) => shadowed(air, {
+    key: moved ? 'solid-moved' : 'solid',
+    vertexPars: moved
+      ? 'attribute vec3 tint; attribute vec4 kind; flat varying vec4 vTree; varying vec3 vRest; varying vec3 vNw; varying vec3 vTint; flat varying vec4 vKind; varying vec3 vWorld;'
+      : 'attribute vec3 tint; attribute vec4 kind; attribute float tree; attribute float part; flat varying vec4 vTree; varying vec3 vRest; varying vec3 vNw; varying vec3 vTint; flat varying vec4 vKind; varying vec3 vWorld;',
+    vertex: moved
+      ? '#include <begin_vertex>\n  vRest = position; vTint = tint; vKind = kind; vTree = vec4(0.0);\n#ifdef USE_INSTANCING\n  vWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);\n#else\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * normal);\n#endif\n'
+      : '#include <begin_vertex>\n  transformed = partAt(part, transformed); vRest = position; vNw = partTurn(part, normalize(mat3(modelMatrix) * normal)); vTint = tint; vKind = kind; vWorld = transformed; vTree = texture2D(tTrees, vec2((tree + 0.5) / 64.0, 0.5));',
+    fragmentPars: CELLS + (moved ? 'uniform float uCrack; ' : '') + 'varying vec3 vRest; varying vec3 vNw; varying vec3 vTint; flat varying vec4 vKind; flat varying vec4 vTree; varying vec3 vWorld;',
     fragment: /* glsl */ `
   // kind.x: 0 bark, 1 rock. kind.y: how big its planes are. kind.z: its own seed. kind.w: how much moss.
   vec3 sN = normalize(vNw);
@@ -140,18 +147,28 @@ export function createPaint(air) {
   // charred where its tree has burnt, rimed where it has frozen
   sAlb = mix(sAlb, vec3(0.03, 0.028, 0.03) * (0.6 + 0.8 * sId.x), vTree.r * 0.92);
   sAlb = mix(sAlb, uFrost, vTree.g * smoothstep(-0.2, 0.6, sN.y + (aNoise3(vWorld * 2.0) - 0.5)) * 0.85);
+  ${moved ? `
+  // the earth it came up through, dark and damp on its foot, in a ragged line
+  sAlb = mix(sAlb, vec3(0.17, 0.115, 0.07) * (0.8 + 0.4 * sId.x), (1.0 - smoothstep(0.0, 0.2, vRest.y - 0.18 - 0.5 * aNoise3(vRest * 2.3 + vKind.z))) * 0.9);
+  // cracked: dark lines open across it, more of them and wider the nearer it is to breaking
+  if (uCrack > 0.01) { float cE; vec3 cI, cM; cells3((vRest + vKind.z * 1.7 + 0.24 * vec3(aNoise3(vRest * 2.1), aNoise3(vRest * 2.1 + 7.0), aNoise3(vRest * 2.1 + 13.0))) * 0.85, cE, cI, cM); sAlb = mix(sAlb, sAlb * vec3(0.17, 0.14, 0.13), (1.0 - smoothstep(0.003, 0.008 + 0.028 * uCrack, cE)) * smoothstep(0.0, 0.2, uCrack * 1.3 - cI.y * 0.75)); }` : ''}
   float sL = smoothstep(-0.05, 0.5, dot(sN, uSun)) * outgoingLight.g;
   vec3 sC = lit(sAlb, sL, 0.35 + 0.65 * (sN.y * 0.5 + 0.5));
   // (stone in shade is grey with a little of the sky in it, and takes some warmth up from the grass)
   if (sRock > 0.5) sC = sAlb * (uSunCol * sL + mix(uSkyCol, vec3(dot(uSkyCol, vec3(0.3333))), 0.6) * (0.7 + 0.5 * (sN.y * 0.5 + 0.5)) + vec3(0.07, 0.09, 0.03) * (1.0 - sN.y) * 0.8);
+  ${moved ? `// (raised stone, on its side away from the sun: lit a little more by the sky, that it is not a dull thing from there)
+  sC += sAlb * vec3(0.11, 0.13, 0.2) * (1.0 - sL);` : ''}
   sC += sAlb * lamps(vWorld) * (0.4 + 0.6 * max(dot(sN, normalize(uLamp[0].xyz - vWorld)), 0.0)) + vec3(1.6, 0.4, 0.05) * vTree.b * smoothstep(0.55, 0.8, aNoise3(vWorld * 5.0 + uNow * 0.6)) * (1.0 - sRock);
   gl_FragColor = vec4(air(sC, vWorld), 1.0);`,
   });
+  const solid = solidOf(false);
+  /** Rock that is moved about: a material of its own each time, so that each thing made of it cracks by itself (`.crack.value`). */
+  const rock = () => { const m = solidOf(true), had = m.onBeforeCompile; m.crack = { value: 0 }; m.onBeforeCompile = (s) => { had(s); s.uniforms.uCrack = m.crack; }; return m; };
   // (the shadow of a solid thing goes with it)
   const solidDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   solidDepth.onBeforeCompile = (s) => { air.share(s); s.vertexShader = AIR + 'attribute float part;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed = partAt(part, transformed);'); };
   solidDepth.customProgramCacheKey = () => 'solid-depth';
-  return { leaf, leafDepth, solid, solidDepth };
+  return { leaf, leafDepth, solid, solidDepth, rock };
 }
 
 /** Collects touches of the brush and makes one mesh of them. */
