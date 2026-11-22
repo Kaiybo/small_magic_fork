@@ -82,6 +82,11 @@ export const SOUNDS = [
   { id: 'rockup', what: 'A wall of stone thrown up out of the ground: a great blow of rock', length: 1.2, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Designed_19 Rocks Impact Hit Big LFE Heavy Designed.wav' },
   { id: 'rockbreak', what: 'A wall of stone knocked down: rock struck hard, three times over', length: 1.4, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Designed_7 Rocks Impact Hit Big LFE Heavy Designed.wav' },
   { id: 'rockhit', what: 'A spell striking a wall of stone: one stone struck', length: 0.6, year: 2020, library: 'PMSFX - Rocky Impacts', file: 'PM_RI_Source_53 Rocks Impact Hit Single Stone.wav' },
+  { id: 'page', what: 'A menu (paper): a sheet of paper slid over another', from: 0.45, length: 0.4, year: 2020, library: 'SpillAudio - Paper', file: 'a4_sheet_page_sliding_001.wav' },
+  { id: 'leaf', what: 'A menu (paper), a game gone into: a newspaper opened', from: 0.15, length: 0.55, year: 2020, library: 'SpillAudio - Paper', file: 'newspaper_opening_009.wav' },
+  { id: 'click', what: 'A menu (soft clicks): one very small click', length: 0.08, year: 2018, library: 'Glitchedtones - User Interface', file: 'User Interface Click Button 25.wav' },
+  { id: 'bubbles', what: 'A menu (soft clicks), a game gone into: a few bubbles', length: 0.72, year: 2018, library: 'Glitchedtones - User Interface', file: 'User Interface Notification Bubbles 04.wav' },
+  { id: 'balafon', what: 'A menu (balafon): two notes on a balafon, the second an octave up', from: 0.22, length: 0.8, year: 2020, library: 'Scoba Sounds - Scoba Ui Essentials', file: 'BALAFON - NOTIF OCT UP.wav' },
   { id: 'knock', what: 'A spell stopped by a ward: a dull knock of metal', year: 2015, library: 'Timothy McHugh - Gorification [HD]', file: 'gore - large metal knife muted ring - 34.wav' },
 ];
 

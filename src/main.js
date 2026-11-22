@@ -33,6 +33,8 @@ import { spellBar } from './hud.js';
 import { loadWizard, rehearse } from './wizard.js';
 import { createDuel } from './duel.js';
 import { createNet } from './net.js';
+import { createMenu } from './menu.js';
+import { createMusic } from './music.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -47,6 +49,11 @@ const loading = document.getElementById('loading');
 const title = document.getElementById('title'), bar = document.getElementById('sigil');
 if (capture) title?.remove();
 let shown = true, loaded = false, told = 0.02, begun = capture, paused = false;
+// (the title, where the game is a duel: the meadow is alive behind the menu, and seen from an eye that goes slowly by)
+let titled = false, titleT = 0, leaveTitle = null, menuUp = false;
+// (a menu over a game: what is typed and moved is the menu's, not the wizard's, whether or not the game has stopped)
+let deaf = false;
+const titleEye = { position: new THREE.Vector3(), target: new THREE.Vector3() };
 const say = (text) => { told = Math.min(0.95, told + 0.1); if (loading) loading.textContent = text; bar?.style.setProperty('--p', told); };
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 // If making the game fails, they are told so, and are not left looking at a circle that will never close.
@@ -148,10 +155,11 @@ lap('staff');
 // Sound. A film of the game is made with no clock and no sound card: then the sound is worked out alongside, frame by
 // frame, only when it is asked for (?capture&sound=<seconds>).
 // (If a browser will not make it, the game is played without: it is never a reason not to load.)
+let onQuiet = null;
 const sound = q.has('nosound') || (capture && !q.get('sound')) ? null : (() => { try { return createSound({ offline: capture ? Number(q.get('sound')) : 0 }); } catch (e) { console.warn('no sound:', e); return null; } })();
 if (sound && !capture) {
   for (const what of ['pointerdown', 'keydown']) addEventListener(what, () => sound.wake());
-  addEventListener('keydown', (e) => { if (e.code === 'KeyM') sound.quiet = !sound.quiet; });
+  addEventListener('keydown', (e) => { if (e.code === 'KeyM') { sound.quiet = !sound.quiet; onQuiet?.(sound.quiet); } });
 }
 
 if (sound && spells) spells.hear = (what, o) => sound.cue(what, o);
@@ -178,10 +186,21 @@ function tick(dt) {
   if (Math.abs(camera.fov - (world.fov + hole.fov + (duel?.fov ?? 0))) > 0.01) { camera.fov = world.fov + hole.fov + (duel?.fov ?? 0); camera.updateProjectionMatrix(); }
   air.uniforms.uNow.value += dt * pace - dt * back;
   const inp = input.read(dt);
+  if (deaf) { inp.move.x = inp.move.y = 0; inp.look.x = inp.look.y = 0; inp.jump = inp.jumpHeld = false; inp.sprint = false; inp.cast = null; inp.spell = 0; inp.zoom = 0; }
   duel?.shape(inp);
   if (inp.cast !== null && spells) { if (inp.cast !== padCast) { padCast = inp.cast; if (padCast) spells.press(); else spells.release(); } if (inp.spell) spells.select(spells.selected + inp.spell); }
   if (inp.any) sound?.wake();
   walker.update(dt, inp);
+  // (the title's eye: behind your own wizard and to his left, a little above his shoulder, swaying slowly. It looks
+  // along the way he faces and a little to the left of it, so that he stands large in the right of the view with
+  // his rival beyond him, and the menu has the left.)
+  if (titled && duel) {
+    titleT += dt;
+    const a = duel.you.feet, b = duel.foe.feet, far = Math.hypot(b.x - a.x, b.z - a.z) || 1, dx = (b.x - a.x) / far, dz = (b.z - a.z) / far, lx = dz, lz = -dx;
+    const back = 4.3 + 0.35 * Math.sin(titleT * 0.05), side = 2.5 + 0.45 * Math.sin(titleT * 0.071 + 1), ex = a.x - dx * back + lx * side, ez = a.z - dz * back + lz * side;
+    titleEye.position.set(ex, Math.max(world.ground(ex, ez) + 0.9, a.y + 1.75 + 0.12 * Math.sin(titleT * 0.09)), ez);
+    titleEye.target.set(a.x + dx * 10 + lx * 4.2, a.y + 1.45, a.z + dz * 10 + lz * 4.2);
+  }
   if (free) { camera.position.copy(free.position); camera.lookAt(free.target); } else walker.look(camera);
   eyeAt.position.copy(walker.feet).setY(walker.feet.y + 1.66);
   // (from behind your own wizard: back along the way you look, a little over his right shoulder, never under the ground)
@@ -299,8 +318,9 @@ let last = performance.now();
 function run() {
   last = performance.now();
   // (every frame also looks at the window's size itself, in case a resize was ever missed)
-  const going = shown && begun && !paused && !capture;
-  if (sound && !capture) { if (going) sound.wake(); else sound.sleep(); }
+  const going = shown && (begun || titled) && !paused && !capture;
+  // (stopped with a menu over it, sound goes on: the menu has sounds of its own, and the world is turned down under it)
+  if (sound && !capture) { if (going || (menuUp && shown)) sound.wake(); else sound.sleep(); }
   renderer.setAnimationLoop(going ? () => { if (innerWidth !== fitW || innerHeight !== fitH) fitView(); const now = performance.now(); tick((now - last) / 1000); last = now; } : null);
 }
 fitView();
@@ -319,32 +339,154 @@ if (!capture) {
   const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts, hold for more<br>Shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
   const useDevice = (d) => { if (d === device) return; device = d; hint.innerHTML = TOLD[d]; resume.textContent = d === 'pad' ? 'Press Start to carry on' : 'Click to carry on'; };
   // (never while another player is being fought: their page goes on, and so must this)
-  const setPaused = (v) => { if (!begun || testing || v === paused || (v && net?.playing)) return; paused = v; pauseEl.hidden = !v; if (v) { spells?.release(); padCast = false; } run(); };
+  // (stopped, the menu is over it: to carry on, to see the controls, to change a setting, or to leave)
+  const setPaused = (v) => {
+    if (!begun || testing || v === paused || (v && net?.playing)) return;
+    paused = v;
+    if (menu) { menuUp = v; sound?.dull(v); if (v) page('pause'); else shut(); } else pauseEl.hidden = !v;
+    if (v) { spells?.release(); padCast = false; }
+    run();
+  };
+  // The title: the meadow alive behind the menu, the two wizards standing in the ring, the eye going slowly by.
+  // (Where the game is a duel; the sandbox keeps its plain cover for now.)
+  const titleOn = Boolean(duel) && !testing, online = Boolean(net?.available);
+  const toTitle = (page = 'main') => {
+    titled = true; free = titleEye; titleT = 0;
+    document.body.classList.add('titled'); document.body.classList.remove('menued'); document.body.classList.toggle('blurred', page !== 'main');
+    duel.held = true; duel.again(rulesKey);
+    menuUp = true; deaf = true; duel.deaf = true; if (music) music.on = true; menu.show(page); run();
+  };
+  const fromTitle = () => {
+    if (!titled) return;
+    titled = false; free = null;
+    document.body.classList.remove('titled', 'blurred');
+    duel.held = false; menuUp = false; deaf = false; duel.deaf = false; if (music) music.on = false; menu?.hide();
+  };
+  leaveTitle = fromTitle;
   const start = (pad) => {
     if (begun) return;
+    if (titled) { fromTitle(); duel.again(rulesKey); duel.forget(); }
     begun = true; byPad = pad;
     title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
     if (!pad && !testing) dom.requestPointerLock?.()?.catch?.(() => {});
     setTimeout(() => hint.classList.add('faded'), 12000);
     run();
   };
-  // The ways in. Where another player can be fought (the game is on Patch), the title offers three: a duel with a
-  // friend (a room of your own, and a link to send them), a quick match with whoever else is looking, or practice
-  // against the rival the game makes. Anywhere else there is only the last, and a click begins it as before.
+  // The ways in, and the rest of what the title's menu holds. A duel with a friend (a room of your own, and a link to
+  // send them) and a quick match with whoever else is looking are there where another player can be fought (the game
+  // is on Patch); practice against the rival the game makes, and the sandbox, are there anywhere.
   const lobby = document.getElementById('lobby'), grab = document.getElementById('grab');
-  const menu = Boolean(net?.available) && !testing;
   const WHY = { left: 'Your rival left', lost: 'The connection was lost', room_full: 'That duel is full', room_not_found: 'That duel is over', room_needs_update: 'Reload the page to play' };
   let copied = null;
-  const told = () => { if (grab) grab.hidden = !(net?.playing && begun && !locked); };
+  // (in a game with the mouse let go and no menu up, they are told how to take it up again)
+  const told = () => { if (grab) grab.hidden = !(begun && !paused && !locked && !menu?.shown && !testing); };
+  // (what is kept from one visit to the next)
+  const SET = { sound: true, music: true, piece: 'achaidh', menu: 'paper', behind: true, look: 2 };
+  const MENUS = [['paper', 'paper'], ['clicks', 'soft clicks'], ['balafon', 'a balafon'], ['off', 'none']];
+  try { Object.assign(SET, JSON.parse(localStorage.getItem('small-magic.settings') ?? '{}')); } catch { /* nothing kept */ }
+  const LOOK = [0.6, 0.8, 1, 1.3, 1.7], LOOKS = ['slow', 'gentle', 'as made', 'quick', 'fast'], look0 = input.sensitivity;
+  const settle = () => {
+    if (sound) sound.quiet = !SET.sound;
+    if (music) { music.quiet = !SET.sound; music.off = !SET.music; music.piece = SET.piece; }
+    third = Boolean(SET.behind) && Boolean(me) && !q.has('first');
+    input.sensitivity = look0 * (LOOK[SET.look] ?? 1);
+    try { localStorage.setItem('small-magic.settings', JSON.stringify(SET)); } catch { /* nowhere to keep it */ }
+  };
+  // The title's music (music.js): on while the title is up, and waiting for the first key or click as all sound must.
+  const music = !testing && !q.has('nosound') && !q.has('nomusic') ? createMusic() : null;
+  if (music) { for (const what of ['pointerdown', 'keydown']) addEventListener(what, () => music.wake()); onQuiet = (v) => { SET.sound = !v; music.quiet = v; }; }
+  lab.music = music;
+  if (!testing) settle();
+  const BACK = { do: 'back', text: 'Back' };
+  const key = (k, what) => `<i>${k}</i><span>${what}</span>`;
+  const pages = {
+    main: () => ({
+      text: net?.state.why ? `<p><b>${WHY[net.state.why] ?? 'Could not connect'}</b></p>` : '',
+      lines: [
+        { do: 'friend', text: 'Play a friend', off: !online },
+        { do: 'quick', text: 'Quick match', off: !online },
+        { do: 'practise', text: 'Practise' },
+        { do: 'sandbox', text: 'Sandbox' },
+        { do: 'rules', text: 'Rules', value: duel.sets[rulesKey].name },
+        { do: 'controls', text: 'Controls' },
+        { do: 'settings', text: 'Settings' },
+        { do: 'credits', text: 'Credits' },
+      ],
+      after: online ? '' : '<p class="small">Duels against other players are played on Patch</p>',
+    }),
+    friend: () => ({ title: 'Play a friend', text: `<p>Send your friend the link</p>${copied && !copied.copied ? `<p class="link">${copied.link}</p>` : ''}`, lines: [{ do: 'copy', text: copied?.copied ? 'Link copied' : 'Copy link' }, BACK] }),
+    quick: () => ({ title: 'Quick match', text: '<p>Looking for a rival</p>', lines: [BACK] }),
+    joining: () => ({ title: 'Play a friend', text: '<p>Joining</p>', lines: [] }),
+    rules: () => ({ title: 'Rules', text: '<p class="small">Which rules a duel is fought by, while they are being tried</p>', lines: [...Object.entries(duel.sets).map(([k, v]) => ({ do: 'pick', rules: k, text: v.name, on: k === rulesKey })), BACK] }),
+    controls: () => ({
+      title: 'Controls',
+      text: `<div class="keys">${(duel ? [['W A S D', 'Move'], ['Space', 'Jump, and again in the air'], ['Shift', 'Dash; upward with Space'], ['Left button, tapped', 'Lightning'], ['Left button, held', 'Fire, larger the longer'], ['Right button', 'Ward'], ['F', 'Wall of stone'], ['Q or the wheel', 'Explosion'], ['E, held', 'Frost'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off']]
+        : [['W A S D', 'Move'], ['Shift', 'Sprint'], ['Space', 'Jump'], ['Left button', 'Cast; hold for more'], ['1 to 8, or the wheel', 'Change spell'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off'], ['H', 'Hide the line of controls']]).map(([a, b]) => key(a, b)).join('')}</div>`,
+      lines: [BACK],
+    }),
+    settings: () => ({
+      title: 'Settings',
+      lines: [
+        { do: 'sound', text: 'Sound', value: SET.sound ? 'on' : 'off' },
+        { do: 'menus', text: 'Menu sounds', value: MENUS.find(([k]) => k === SET.menu)?.[1] ?? 'paper', off: !SET.sound },
+        music && { do: 'music', text: 'Music', value: SET.music ? 'on' : 'off' },
+        music && !begun && { do: 'piece', text: 'Piece', value: music.pieces.find((p) => p.id === SET.piece)?.name ?? '', off: !SET.music || !SET.sound },
+        { do: 'view', text: 'View', value: SET.behind ? 'from behind him' : 'through his eyes' },
+        { do: 'look', text: 'Looking about', value: LOOKS[SET.look] ?? 'as made' },
+        BACK,
+      ],
+    }),
+    // (in a game: stopped, or, against another player, only the mouse let go, for their page goes on)
+    pause: () => ({
+      title: net?.playing ? '' : 'Paused', esc: 'resume',
+      lines: [{ do: 'resume', text: 'Resume' }, { do: 'controls', text: 'Controls' }, { do: 'settings', text: 'Settings' }, { do: 'leave', text: net?.playing ? 'Leave the duel' : 'Leave to the title' }],
+    }),
+    credits: () => ({
+      title: 'Credits',
+      text: '<p><b>Small Magic</b> is made by blendi, with Patch.</p><p>Music: "Achaidh Cheide", "Enchanted Valley" and "Evening Fall (Harp)" by Kevin MacLeod (incompetech.com), licensed Creative Commons: By Attribution 4.0, creativecommons.org/licenses/by/4.0</p><p>The meadow, the staff, the spells and their circles are made in code. The medallions and the frame of a life are painted with image models.</p><p>The wizard and his moves are from Mixamo. The recordings are from the Sonniss GDC Game Audio Bundles.</p><p>Built on three.js, and on three-avbd by Steven Bobyn for what breaks.</p>',
+      lines: [BACK],
+    }),
+  };
+  const page = (to) => { document.body.classList.toggle('blurred', to !== 'main' && !net?.playing); document.body.classList.toggle('menued', begun); if (begun) { deaf = true; if (duel) duel.deaf = true; spells?.release(); } menu.show(to); told(); };
+  // (the menu taken off a game that goes on: the keys are the wizard's again, and nothing typed meanwhile is cast)
+  const shut = () => { menu.hide(); document.body.classList.remove('blurred', 'menued'); deaf = false; if (duel) { duel.deaf = false; duel.forget(); } told(); };
+  // Out of a game, back to the title. (The sandbox is a different loading of the page: it is left by loading the other.)
+  const leave = () => {
+    if (!duel) { const u = new URL(location.href); u.searchParams.delete('sandbox'); location.href = u.toString(); return; }
+    if (net?.playing) net.leave();
+    begun = false; paused = false; menuUp = false; sound?.dull(false); document.exitPointerLock?.();
+    if (net) net.state.why = null;
+    toTitle('main');
+  };
+  const menu = !testing ? createMenu({
+    root: lobby, name: '<span class="logo" role="img" aria-label="Small Magic"></span>', under: duel ? 'a duel of wizards' : 'a meadow, and eight spells', pages,
+    hear: (what, l) => { if (l?.do !== 'menus') sound?.cue('menu', { set: SET.menu, what: what === 'choose' && ['practise', 'friend', 'quick', 'sandbox'].includes(l?.do) ? 'start' : what }); },
+    act: (l) => {
+      const act = l.do;
+      if (act === 'resume') { dom.requestPointerLock?.()?.catch?.(() => {}); if (net?.playing) shut(); else setPaused(false); return; }
+      if (act === 'leave') return leave();
+      if (act === 'practise') start(false);
+      else if (act === 'friend') { copied = null; net.friend(); }
+      else if (act === 'quick') net.quick();
+      else if (act === 'copy') net.invite().then((r) => { copied = r; menu.draw(); });
+      else if (act === 'sandbox') { const u = new URL(location.href); u.searchParams.set('sandbox', ''); location.href = u.toString().replace('sandbox=', 'sandbox'); }
+      else if (act === 'pick') pickRules(l.rules);
+      else if (act === 'sound') { SET.sound = !SET.sound; settle(); menu.draw(); }
+      else if (act === 'music') { SET.music = !SET.music; settle(); menu.draw(); }
+      else if (act === 'menus') { const i = MENUS.findIndex(([k]) => k === SET.menu); SET.menu = MENUS[(i + 1) % MENUS.length][0]; settle(); menu.draw(); setTimeout(() => sound?.cue('menu', { what: 'choose', set: SET.menu }), 260); }
+      else if (act === 'piece') { const all = music.pieces, i = all.findIndex((p) => p.id === SET.piece); SET.piece = all[(i + 1) % all.length].id; settle(); menu.draw(); }
+      else if (act === 'view') { SET.behind = !SET.behind; settle(); menu.draw(); }
+      else if (act === 'look') { SET.look = (SET.look + 1) % LOOK.length; settle(); menu.draw(); }
+      else if (act === 'back') { if (!begun && (net?.state.phase === 'waiting' || net?.state.phase === 'joining')) net.leave(); else page(begun ? 'pause' : 'main'); }
+      else if (pages[act]) page(act);
+    },
+  }) : null;
+  // (what the menu shows follows what is going on with the other player)
   const draw = () => {
-    if (!lobby || !menu) return;
-    const s = net.state, b = (act, text, quiet = false) => `<button data-do="${act}"${quiet ? ' class="quiet"' : ''}>${text}</button>`;
-    lobby.innerHTML = s.phase === 'joining' ? '<p>Joining</p>'
-      : s.phase === 'waiting' ? (s.mode === 'quick' ? `<p>Looking for a rival</p>${b('back', 'Back', true)}`
-        : `<p>Send your friend the link</p>${b('copy', copied?.copied ? 'Link copied' : 'Copy link')}${copied && !copied.copied ? `<p class="link">${copied.link}</p>` : ''}${b('back', 'Back', true)}`)
-      : `${s.why ? `<p>${WHY[s.why] ?? 'Could not connect'}</p>` : ''}${b('friend', 'Play a friend')}${b('quick', 'Quick match')}${b('practise', 'Practise')}`;
-    // (the rules being tried: picked here by whoever makes the room, or practises)
-    if (s.phase !== 'joining') lobby.innerHTML += `<div class="rules"><p>Rules</p>${Object.entries(duel.sets).map(([k, v]) => `<button data-rules="${k}" class="quiet${k === rulesKey ? ' on' : ''}">${v.name}</button>`).join('')}</div>`;
+    if (!menu || !titled) return;
+    const s = net.state, on = menu.page;
+    const want = s.phase === 'joining' ? 'joining' : s.phase === 'waiting' ? (s.mode === 'quick' ? 'quick' : 'friend') : ['friend', 'quick', 'joining'].includes(on) ? 'main' : on;
+    if (want !== on) page(want); else menu.draw();
   };
   // Which rules: kept from one visit to the next; in a duel, the keys 5 6 7 8 9 0 change them (the room's maker's do, for both).
   const KEYS = { Digit5: 'duel', Digit6: 'blast', Digit7: 'now', Digit8: 'ring', Digit9: 'fade', Digit0: 'spark' };
@@ -358,18 +500,10 @@ if (!capture) {
     draw();
   };
   if (duel) { net.setRules(rulesKey); duel.use(rulesKey); }
-  lobby?.addEventListener('click', (e) => {
-    const act = e.target.closest?.('button')?.dataset.do, rules = e.target.closest?.('button')?.dataset.rules;
-    if (rules) pickRules(rules);
-    else if (act === 'practise') start(false);
-    else if (act === 'friend') { copied = null; net.friend(); }
-    else if (act === 'quick') net.quick();
-    else if (act === 'back') net.leave();
-    else if (act === 'copy') net.invite().then((r) => { copied = r; draw(); });
-  });
   onNet = (s) => {
     if (s.phase === 'playing' && !begun) {
       // the other player is here: the title goes, and the page runs whatever the mouse is doing
+      fromTitle();
       begun = true; paused = false; pauseEl.hidden = true;
       title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
       dom.requestPointerLock?.()?.catch?.(() => {});
@@ -377,29 +511,38 @@ if (!capture) {
     } else if (begun && s.phase === 'idle' && s.why) {
       // the duel ended under them: back to the title, which says why
       begun = false; document.exitPointerLock?.();
-      title.hidden = false; title.classList.remove('gone');
-      run();
+      paused = false; menuUp = false; sound?.dull(false);
+      if (titleOn) toTitle('main'); else { title.hidden = false; title.classList.remove('gone'); run(); }
     }
     draw(); told();
   };
   addEventListener('blur', () => setPaused(true));
-  document.addEventListener('visibilitychange', () => { shown = !document.hidden; if (document.hidden) setPaused(true); else run(); });
-  document.addEventListener('pointerlockchange', () => { const now = document.pointerLockElement === dom; if (locked && !now && !byPad) setPaused(true); locked = now; if (now) byPad = false; told(); });
+  document.addEventListener('visibilitychange', () => { shown = !document.hidden; if (music) music.hidden = document.hidden; if (document.hidden) setPaused(true); else run(); });
+  document.addEventListener('pointerlockchange', () => {
+    const now = document.pointerLockElement === dom;
+    if (locked && !now && !byPad) setPaused(true);
+    // (against another player nothing stops: the menu is only laid over the fight, and goes when the mouse is taken up)
+    if (menu && begun && net?.playing) { if (locked && !now) page('pause'); else if (now && menu.shown) shut(); }
+    locked = now; if (now) byPad = false; told();
+  });
   addEventListener('keydown', (e) => {
     useDevice('keys');
     if (e.code === 'KeyH') hint.classList.toggle('off');
-    if (!begun) { if (!menu && !['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
-    if (e.code === 'KeyP') setPaused(!paused);
+    if (!begun) { if (titleOn) { if (menu.key(e)) e.preventDefault(); } else if (!['F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) start(false); return; }
+    // (a menu over the game takes the keys; P carries on as it stopped)
+    if (menu?.shown) { if (e.code === 'KeyP' && !e.repeat) { if (paused) setPaused(false); else if (net?.playing) shut(); } else if (menu.key(e)) e.preventDefault(); return; }
+    // (P stops the game; against another player nothing can stop, and it only lets the mouse go and lays the menu over the fight)
+    if (e.code === 'KeyP' && !e.repeat) { if (net?.playing) { document.exitPointerLock?.(); if (menu) page('pause'); } else setPaused(!paused); }
     if (e.code === 'KeyV' && me) third = !third;
     // (which rules: against the game's own rival, anyone's keys; against a player, the room's maker's)
     if (duel && KEYS[e.code] && !e.repeat && (!net.playing || net.state.maker)) pickRules(KEYS[e.code]);
   });
-  addEventListener('mousedown', () => { useDevice('keys'); if (!begun) { if (!menu) start(false); } else if (paused) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } else if (net?.playing && !locked) dom.requestPointerLock?.()?.catch?.(() => {}); });
+  addEventListener('mousedown', () => { useDevice('keys'); if (!begun) { if (!titleOn) start(false); } else if (paused) { if (!menu) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } } else if (!locked && !menu?.shown && !testing) dom.requestPointerLock?.()?.catch?.(() => {}); });
   // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)
   const padWatch = () => {
     const pad = testing || q.has('nopad') ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
     const any = pad?.buttons.some((b, i) => i !== 16 && b.pressed), startDown = Boolean(pad?.buttons[9]?.pressed);
-    if (any && !begun && !menu) start(true);
+    if (any && !begun && !titleOn) start(true);
     else if (begun && startDown && !padWatch.was) { byPad = true; setPaused(!paused); }
     if (any) { useDevice('pad'); if (begun) byPad = true; }
     padWatch.was = startDown;
@@ -414,8 +557,9 @@ if (!capture) {
   ready = true;
   bar?.style.setProperty('--p', 1);
   loading?.remove();
-  if (begin) begin.hidden = menu;
-  if (lobby && menu) { lobby.hidden = false; draw(); }
+  if (begin) begin.hidden = titleOn;
+  // (a duel: the cover goes, and there is the meadow with the menu over it)
+  if (titleOn) { title.classList.add('gone'); setTimeout(() => { title.hidden = true; }, 1400); toTitle('main'); }
   if (testing) start(false);
   // (opened from a friend's link: straight into their room)
   net?.launched().then((code) => { if (code) net.join(code); });
@@ -424,4 +568,4 @@ lab.ready = true;
 // for the measuring tools
 window.__block = { ready: true, timings, set() {} };
 // (the measuring tools go straight in)
-lab.begin = () => { if (!begun) { begun = true; title?.remove(); run(); } };
+lab.begin = () => { if (!begun) { leaveTitle?.(); begun = true; title?.remove(); run(); } };

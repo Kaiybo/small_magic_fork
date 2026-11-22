@@ -226,5 +226,25 @@
   "rockhit": {
     "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/PMSFX%20-%20Rocky%20Impacts/PM_RI_Source_53%20Rocks%20Impact%20Hit%20Single%20Stone.wav",
     "bytes": 1833390
+  },
+  "page": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/SpillAudio%20-%20Paper/a4_sheet_page_sliding_001.wav",
+    "bytes": 1461636
+  },
+  "leaf": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/SpillAudio%20-%20Paper/newspaper_opening_009.wav",
+    "bytes": 896872
+  },
+  "click": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Glitchedtones%20-%20User%20Interface/User%20Interface%20Click%20Button%2025.wav",
+    "bytes": 577012
+  },
+  "bubbles": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2018/individual/Glitchedtones%20-%20User%20Interface/User%20Interface%20Notification%20Bubbles%2004.wav",
+    "bytes": 578172
+  },
+  "balafon": {
+    "url": "https://ftpmirror.your.org/pub/misc/sonniss2020/individual/Scoba%20Sounds%20%3F%20Scoba%20Ui%20Essentials/BALAFON%20-%20NOTIF%20OCT%20UP.wav",
+    "bytes": 701418
   }
 }

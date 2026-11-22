@@ -46,9 +46,18 @@ try {
   await A.f.evaluate(() => document.querySelector('#lobby button[data-do=friend]').click());
   check('A is waiting in a room', await until(A, () => window.lab.net.state.phase === 'waiting'), await A.f.evaluate(() => window.lab.net.state.code));
   await A.f.evaluate(() => document.querySelector('#lobby button[data-do=copy]').click());
-  check('the rules a room is made with, unless others are picked: the ring, with lightning', await A.f.evaluate(() => window.lab.net.rules === 'duel' && window.lab.duel.game.rules === 'Ring + lightning' && document.querySelector('#lobby button[data-rules].on')?.dataset.rules === 'duel'));
+  check('the rules a room is made with, unless others are picked: the ring, with lightning', await A.f.evaluate(() => window.lab.net.rules === 'duel' && window.lab.duel.game.rules === 'Ring + lightning' && window.lab.net.state.phase === 'waiting'));
   // (what follows was written for fire that a tap throws: A picks the rules with no lightning in them, before B is in)
+  // (the rules are a page of the menu, off its first page: A goes back there for them, and makes the room again)
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=back]').click());
+  await until(A, () => window.lab.net.state.phase === 'idle');
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=rules]').click());
+  check('the rules in force are marked in the menu: the ring, with lightning', await A.f.evaluate(() => document.querySelector('#lobby button[data-rules].on')?.dataset.rules === 'duel'));
   await A.f.evaluate(() => document.querySelector('#lobby button[data-rules=now]').click());
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=back]').click());
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=friend]').click());
+  await until(A, () => window.lab.net.state.phase === 'waiting');
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=copy]').click());
   await sleep(400);
   await shot(A, 'A: waiting for a friend');
   const link = await A.f.evaluate(async () => (await window.lab.net.invite()).link);
@@ -228,6 +237,21 @@ try {
   const ringOf = (x) => x.f.evaluate(() => window.lab.duel.rules.arena.r);
   check("A's key 5: the ring with lightning, on both", ra.name === 'Ring + lightning' && rb.name === 'Ring + lightning' && ra.lightning && rb.lightning && (await ringOf(A)) === 15 && (await ringOf(B2)) === 15 && ra.round === 1 && rb.round === 1, `A: ${JSON.stringify(ra)}; B: ${JSON.stringify(rb)}`);
   // B leaves: A is told, and is back at the title
+  // A lets the mouse go in the middle of the duel (P, as Esc does): the menu is over the fight, and the fight goes on
+  const key = (x, code) => x.f.evaluate((code) => dispatchEvent(new KeyboardEvent('keydown', { code })), code);
+  const menuOf = (x) => x.f.evaluate(() => (document.querySelector('#lobby').hidden || document.querySelector('#lobby').classList.contains('gone') ? '' : [...document.querySelectorAll('#lobby button')].map((b) => b.textContent).join(' | ')));
+  await key(A, 'KeyP'); await sleep(300);
+  const t0 = await A.f.evaluate(() => ({ now: window.lab.air.uniforms.uNow.value * 1000 }));
+  await sleep(700);
+  const t1 = await A.f.evaluate(() => ({ now: window.lab.air.uniforms.uNow.value * 1000, phase: window.lab.net.state.phase, at: [window.lab.duel.you.feet.x, window.lab.duel.you.feet.z] }));
+  check('A opens the menu in the duel: it offers a way out, and the duel goes on for both', (await menuOf(A)) === 'Resume | Controls | Settings | Leave the duel' && t1.phase === 'playing' && t1.now - t0.now > 500 && (await tell(B2)).net === 'playing', `${await menuOf(A)}; ${Math.round(t1.now - t0.now)} ms of the game went by on A`);
+  // (what A types with the menu up is the menu's: no explosion is set, no wall raised, and he does not walk)
+  for (const code of ['KeyQ', 'KeyF', 'ShiftLeft']) await key(A, code);
+  await sleep(400);
+  const typed = await A.f.evaluate(() => { const D = window.lab.duel; return { gather: D.you.gather, walls: D.walls.list.filter((w) => w.on && w.who === D.you).length, dash: D.you.dash, at: [D.you.feet.x, D.you.feet.z] }; });
+  check('with the menu up, the keys cast nothing', typed.gather < 0 && typed.dash <= 0 && Math.hypot(typed.at[0] - t1.at[0], typed.at[1] - t1.at[1]) < 0.05, JSON.stringify(typed));
+  await A.f.evaluate(() => document.querySelector('#lobby button[data-do=resume]').click()); await sleep(900);
+  check('A carries on: the menu goes', (await menuOf(A)) === '' && (await tell(A)).net === 'playing');
   await B2.p.context().close();
   check('A is told B has left', await until(A, () => window.lab.net.state.phase === 'idle' && window.lab.net.state.why === 'left', 8000), JSON.stringify((await tell(A)).net));
   await sleep(600); await shot(A, 'A: back at the title, told why');
@@ -237,6 +261,12 @@ try {
   await sleep(700); await shot(C, 'C: looking for a rival');
   await D.f.evaluate(() => document.querySelector('#lobby button[data-do=quick]').click());
   check('two asking for a quick match meet', (await until(C, () => window.lab.net.state.phase === 'playing')) && (await until(D, () => window.lab.net.state.phase === 'playing')), `${await C.f.evaluate(() => window.lab.net.state.code)} and ${await D.f.evaluate(() => window.lab.net.state.code)}`);
+  // one of them leaves through the menu: he is at the title, and the other is told
+  await C.f.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP' }))); await sleep(300);
+  await C.f.evaluate(() => document.querySelector('#lobby button[data-do=leave]').click());
+  check('C leaves the duel through the menu: he is at the title, and D is told he left',
+    (await until(C, () => window.lab.net.state.phase === 'idle' && document.body.classList.contains('titled') && Boolean(document.querySelector('#lobby button[data-do=practise]')))) && (await until(D, () => window.lab.net.state.phase === 'idle' && window.lab.net.state.why === 'left' && document.body.classList.contains('titled'), 8000)),
+    await D.f.evaluate(() => document.querySelector('#lobby p')?.textContent ?? ''));
   for (const x of [C, D]) await x.p.context().close();
   for (const [n, x] of [['A', A], ['B', B2]]) if (x.problems.length) console.log(`problems on ${n}:\n` + [...new Set(x.problems)].slice(0, 8).join('\n'));
 } finally { await browser.close(); }

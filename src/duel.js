@@ -596,7 +596,7 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     addEventListener('mouseup', (e) => { if (e.button === 0) held.bolt = false; if (e.button === 2) held.ward = false; if (e.button === 1) held.blast = false; });
     dom.addEventListener('auxclick', (e) => e.preventDefault());
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('keydown', (e) => { if (e.repeat) return; if (e.code === 'KeyQ') held.blast = true; if (e.code === 'KeyF') held.wall = true; if (e.code === 'KeyE') held.frost = true; if (e.code === 'KeyT' && !net) { if (mind.asleep) mind.asleep = false; else if (mind.calm) { mind.calm = false; mind.asleep = true; } else mind.calm = true; } if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') you.wants.dash = true; });
+    addEventListener('keydown', (e) => { if (e.repeat || game.deaf) return; if (e.code === 'KeyQ') held.blast = true; if (e.code === 'KeyF') held.wall = true; if (e.code === 'KeyE') held.frost = true; if (e.code === 'KeyT' && !net) { if (mind.asleep) mind.asleep = false; else if (mind.calm) { mind.calm = false; mind.asleep = true; } else mind.calm = true; } if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') you.wants.dash = true; });
     addEventListener('keyup', (e) => { if (e.code === 'KeyQ') held.blast = false; if (e.code === 'KeyE') held.frost = false; });
     addEventListener('blur', () => { held.bolt = held.ward = held.blast = held.frost = false; });
   }
@@ -750,6 +750,12 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       stand();
     },
     told, walls,
+    /** Deaf to the keys: a menu is over the game, and what is typed is the menu's. */
+    get deaf() { return Boolean(game.deaf); }, set deaf(v) { game.deaf = Boolean(v); },
+    /** Whatever was pressed is forgotten: keys struck while a menu was up are not spells to cast when it goes. */
+    forget() { held.bolt = held.ward = held.blast = held.frost = held.wall = held.tap = false; you.wants.dash = you.wants.blast = you.wants.wall = false; },
+    /** Held at the beginning of a round: for the title, where the two only stand. */
+    get held() { return Boolean(game.held); }, set held(v) { game.held = Boolean(v); },
     get shake() { return game.shake; }, get white() { return game.white; }, cast, theirs,
     /** How much wider the eye is opened: by your own dash. */
     get fov() { return 9 * Math.sin(Math.PI * Math.min(1, you.dash / Rl.dash.takes)); },
@@ -769,8 +775,9 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     press(what, down = true) { if (what === 'dash') you.wants.dash = true; else { held[what] = down; if (what === 'bolt' && down) held.tap = true; } },
     update(dt) {
       lamps.length = 0; rings.length = 0; biting = false; clock += dt;
-      // the round
+      // the round (held at its beginning while the title is up: the two stand facing each other, and wait)
       game.t += dt;
+      if (game.held) { game.phase = 'ready'; game.t = 0; }
       if (net) {
         // (two players: it begins and ends by the room's clock, the same on both pages)
         const now = net.now(), next = net.overAt + 2800;

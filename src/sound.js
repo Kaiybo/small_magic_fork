@@ -61,7 +61,10 @@ export function createSound({ offline = 0 } = {}) {
   const head = G(1), headPress = ctx.createDynamicsCompressor(), headSoft = ctx.createWaveShaper();
   Object.assign(headPress.threshold, { value: -10 }); Object.assign(headPress.knee, { value: 4 }); Object.assign(headPress.ratio, { value: 10 }); Object.assign(headPress.attack, { value: 0.002 }); Object.assign(headPress.release, { value: 0.15 });
   headSoft.curve = Float32Array.from({ length: 2049 }, (_, i) => Math.tanh(((i - 1024) / 1024) * 1.5) / Math.tanh(1.5));
-  chain(head, headPress, headSoft, G(0.6), ctx.destination);
+  const headOut = G(0.6);
+  chain(head, headPress, headSoft, headOut, ctx.destination);
+  // (a menu's sounds are nobody's and nowhere: they are heard as they are, whatever the world is doing)
+  const ui = G(1); ui.connect(ctx.destination);
   const duck = (at, to, lasts) => env(hush.gain, at, [[0, 1], [0.012, to], [lasts * 0.55, to], [lasts, 1]]);
   // (what is always there, wind and the like, steps back for what is loud)
   const beds = G(1); beds.connect(mix);
@@ -860,6 +863,31 @@ export function createSound({ offline = 0 } = {}) {
       if (wards[o.who]) to(wards[o.who].gain, o.on ? 2.9 * level : 0, o.on ? 0.02 : 0.1);
       return;
     }
+    // A menu: quiet, and never sharp. Which sounds it has is theirs to choose (`o.set`):
+    //   paper     a sheet slid as the choice moves, slid further as one is made, drawn back for going back, and a
+    //             paper opened for going into a game
+    //   clicks    one very small dull click to move, a brighter one to choose, a few bubbles for going into a game
+    //   balafon   a small click to move, two notes on a balafon to choose, the same lower for going back
+    if (what === 'menu') {
+      const k = o?.what, set = o?.set ?? 'paper';
+      if (set === 'paper') {
+        if (k === 'move') play('page', { at, gain: 0.5, rate: 1.5 + 0.25 * R(), to: ui, shape: [[0, 1], [0.08, 0.7], [0.17, 0.001]] });
+        else if (k === 'back') play('page', { at, gain: 0.55, rate: 0.85, rev: true, to: ui });
+        else if (k === 'start') play('leaf', { at, gain: 0.8, to: ui });
+        else play('page', { at, gain: 0.8, rate: 1.05, to: ui });
+      } else if (set === 'clicks') {
+        if (k === 'move') play('click', { at, gain: 0.3, rate: 0.85 + 0.1 * R(), low: 3200, to: ui });
+        else if (k === 'back') play('click', { at, gain: 0.4, rate: 0.6, low: 2600, to: ui });
+        else if (k === 'start') { play('click', { at, gain: 0.4, to: ui }); play('bubbles', { at: at + 0.02, gain: 0.4, to: ui }); }
+        else play('click', { at, gain: 0.55, rate: 1.15, low: 6000, to: ui });
+      } else if (set === 'balafon') {
+        if (k === 'move') play('click', { at, gain: 0.22, rate: 0.8, low: 2600, to: ui });
+        else if (k === 'back') play('balafon', { at, gain: 0.45, rate: 0.75, to: ui, shape: [[0, 1], [0.3, 0.5], [0.6, 0.001]] });
+        else if (k === 'start') play('balafon', { at, gain: 0.7, rate: 1.12, to: ui });
+        else play('balafon', { at, gain: 0.6, to: ui });
+      }
+      return;
+    }
     // A duel: what tells you a spell has landed. It is heard in the head, not at the place, the same at any distance
     // and wherever the eye is. `o.hard`, 0 to 1: a graze is light and bright, a heavy hit lower and fuller.
     if (what === 'hit') {
@@ -1127,7 +1155,9 @@ export function createSound({ offline = 0 } = {}) {
     wake() { if (!offline && ctx.state === 'suspended') ctx.resume(); },
     sleep() { if (!offline && ctx.state === 'running') ctx.suspend(); },
     get volume() { return volume; }, set volume(v) { volume = v; out.gain.setTargetAtTime(quiet ? 0 : 0.9 * v, t(), 0.03); },
-    get quiet() { return quiet; }, set quiet(v) { quiet = v; out.gain.setTargetAtTime(v ? 0 : 0.9 * volume, t(), 0.03); },
+    get quiet() { return quiet; }, set quiet(v) { quiet = v; out.gain.setTargetAtTime(v ? 0 : 0.9 * volume, t(), 0.03); headOut.gain.setTargetAtTime(v ? 0 : 0.6, t(), 0.03); ui.gain.setTargetAtTime(v ? 0 : 1, t(), 0.03); },
+    /** The world's own sound turned well down (a pause, with a menu over it) and up again. */
+    dull(v) { const at = t(); hush.gain.cancelScheduledValues(at); hush.gain.setTargetAtTime(v ? 0.16 : 1, at, 0.09); },
     cue, stepsAt,
     /** Whether a recording is there to be played. */
     has: (name) => Boolean(buffers[name]),
