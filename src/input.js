@@ -9,7 +9,9 @@ export class Input {
     this.pressed = new Set();
     this.mouse = { x: 0, y: 0, wheel: 0, right: false, drag: false };
     this.walkToggle = false;
-    this.pad = { a: false, l3: false, sprint: false, lb: false, rb: false, start: false, any: false };
+    this.pad = { a: false, l3: false, sprint: false, lb: false, rb: false, start: false, any: false, b: false, x: false, y: false, r3: false };
+    this.padLook = 1;    // how fast the right stick turns the view, as a part of how it was made
+    this.hush = false;   // buttons held from before (a menu was up) do nothing until all are let go
     this.sensitivity = 0.0022;
     this.override = null; // scripted input for captures
     this.lockable = true;
@@ -54,8 +56,9 @@ export class Input {
       look: { x: this.mouse.x * this.sensitivity, y: this.mouse.y * this.sensitivity },
       zoom: this.mouse.wheel,
       device: 'keyboard',
-      // (from a pad only: the cast held, a step to the next spell or the last, pause pressed, any button down)
-      cast: null, spell: 0, pause: false, any: false,
+      // (from a pad only: the cast held, a step to the next spell or the last, pause pressed, any button down;
+      // the view changed; and the duel's own buttons, `duel`: fire, ward and frost held, the rest pressed this frame)
+      cast: null, spell: 0, pause: false, any: false, view: false, duel: null,
     };
     this.mouse.x = this.mouse.y = this.mouse.wheel = 0;
     this.pressed.clear();
@@ -71,8 +74,12 @@ export class Input {
       const btn = (i) => !!pad.buttons[i]?.pressed;
       if (pl > 0.01) { s.move = { x: px, y: py }; s.device = 'pad'; s.walk = false; }
       const rx = dz(pad.axes[2] ?? 0), ry = dz(pad.axes[3] ?? 0);
-      s.look.x += rx * Math.abs(rx) * 3.2 * dt;
-      s.look.y += ry * Math.abs(ry) * 2.2 * dt;
+      s.look.x += rx * Math.abs(rx) * 3.2 * dt * this.padLook;
+      s.look.y += ry * Math.abs(ry) * 2.2 * dt * this.padLook;
+      // (buttons that were down when a menu went: nothing is made of them until every one is let go)
+      const held = pad.buttons.some((b, i) => i !== 16 && (b.pressed || b.value > 0.4));
+      if (this.hush && !held) this.hush = false;
+      if (this.hush) { s.any = true; if (rx || ry || pl > 0.01) s.device = 'pad'; return s; }
       if (btn(10) && !this.pad.l3) this.pad.sprint = !this.pad.sprint;
       if (pl < 0.2) this.pad.sprint = false;
       if (this.pad.sprint) s.sprint = true;
@@ -86,8 +93,14 @@ export class Input {
       if ((pad.buttons[6]?.value ?? 0) > 0.4) s.strafe = true;
       if (btn(12)) s.zoom -= 4 * dt;
       if (btn(13)) s.zoom += 4 * dt;
+      // A duel: the right trigger is a dash, the left the ward; the right shoulder is fire (let go at once,
+      // lightning), the left frost while held; of the four on the right, the left one a wall and the top one an explosion.
+      const rt = (pad.buttons[7]?.value ?? 0) > 0.4;
+      s.duel = { fire: btn(5), ward: (pad.buttons[6]?.value ?? 0) > 0.4, frost: btn(4), dash: rt && !this.pad.rt, wall: btn(2) && !this.pad.x, blast: btn(3) && !this.pad.y };
+      if (btn(11) && !this.pad.r3) s.view = true;
+      this.pad.rt = rt; this.pad.x = btn(2); this.pad.y = btn(3); this.pad.r3 = btn(11);
       this.pad.a = btn(0); this.pad.l3 = btn(10);
-      if (rx || ry || pl > 0.01 || btn(0)) s.device = 'pad';
+      if (rx || ry || pl > 0.01 || s.any) s.device = 'pad';
     }
     return s;
   }

@@ -12,6 +12,7 @@
 // Nothing here runs on its own clock: it is moved on by the duel's (`update(dt, ...)`), so it can be stepped by hand.
 import * as THREE from 'three';
 import FRAME from './duel-frame.json';
+import { glyph } from './pads.js';
 
 const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 // THE SPELLS OF A DUEL, in the order they are shown. To add one, take one away or move one: this list, and nothing
@@ -20,15 +21,16 @@ const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 //   art    its medallion: public/ui/<art>.webp
 //   c      its colour, for its light
 //   key    what calls it: a key's name, or L or R for a button of the mouse; `note`, a word beside that
+//   pad    what calls it on a controller: a button named by where it is (pads.js)
 //   needs  shown only under rules that have this turned on (`rules[needs].on`)
 const SPELLS = [
-  { k: 'spark', wait: 'bolt', art: 'lightning', c: '#9fc6ff', key: 'L', note: 'Tap', needs: 'spark' },
-  { k: 'bolt', art: '1', c: '#ff9a3c', key: 'L', note: 'Hold' },
-  { k: 'ward', art: 'ward', c: '#7fd8ff', key: 'R' },
-  { k: 'wall', art: 'wall', c: '#f0bd62', key: 'F' },
-  { k: 'blast', art: '5', c: '#ff6a2a', key: 'Q' },
-  { k: 'frost', art: '2', c: '#9fe6ff', key: 'E' },
-  { k: 'dash', art: 'dash', c: '#fff0c0', key: 'Shift' },
+  { k: 'spark', wait: 'bolt', art: 'lightning', c: '#9fc6ff', key: 'L', pad: 'r1', note: 'Tap', needs: 'spark' },
+  { k: 'bolt', art: '1', c: '#ff9a3c', key: 'L', pad: 'r1', note: 'Hold' },
+  { k: 'ward', art: 'ward', c: '#7fd8ff', key: 'R', pad: 'l2' },
+  { k: 'wall', art: 'wall', c: '#f0bd62', key: 'F', pad: 'west' },
+  { k: 'blast', art: '5', c: '#ff6a2a', key: 'Q', pad: 'north' },
+  { k: 'frost', art: '2', c: '#9fe6ff', key: 'E', pad: 'l1' },
+  { k: 'dash', art: 'dash', c: '#fff0c0', key: 'Shift', pad: 'r2' },
 ];
 // The frame of a life is painted (public/ui/life-bar.webp, life-sockets.webp), and cut into parts so that it can be
 // put together for any number of spells; where things are in it (duel-frame.json) is in the painting's own pixels.
@@ -136,6 +138,10 @@ const CSS = `
   #duel .sp i { position: absolute; left: 50%; top: ${(50 + 100 * (FRAME.strip.collar + 16) / MEDAL).toFixed(1)}%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: calc(var(--s) * .06); box-sizing: border-box; min-width: calc(var(--s) * .34); height: calc(var(--s) * .34); padding: 0 calc(var(--s) * .1); border-radius: calc(var(--s) * .17); background: rgba(17,12,34,.82); box-shadow: inset 0 0 0 1px rgba(241,217,164,.55); font-style: normal; font-weight: 600; font-size: calc(var(--s) * .2); line-height: 1; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: #f1d9a4; text-shadow: none; }
   #duel .sp i.m { background: none; box-shadow: none; padding: 0; height: calc(var(--s) * .36); }
   #duel .sp i svg { flex: none; display: block; width: calc(var(--s) * .24); height: calc(var(--s) * .36); overflow: visible; filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 2) rgba(6,4,16,.7)); }
+  /* (a pad's mark, with its word under it: two side by side would run into the next socket's) */
+  #duel .sp i.pad { flex-direction: column; height: auto; gap: calc(var(--s) * .035); font-size: calc(var(--s) * .215); }
+  #duel .sp i.pad svg { width: 100%; height: 100%; filter: none; }
+  #duel .sp i.pad em { font-size: calc(var(--s) * .16); letter-spacing: .1em; }
   #duel .sp i em { font-style: normal; font-size: calc(var(--s) * .19); text-shadow: 0 calc(var(--u) * 1) 0 #0b0716, 0 0 calc(var(--u) * 3) #0b0716, 0 0 calc(var(--u) * 6) #0b0716; }
   #duel .struck { position: absolute; inset: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,30,.75); opacity: 0; }
   #duel .chill { position: absolute; inset: 0; box-shadow: inset 0 0 160px 40px rgba(150,215,255,.8); opacity: 0; transition: opacity .2s; }
@@ -154,7 +160,10 @@ export function createDuelHud({ rules, camera }) {
   // the gold and over it; under the middle of the view it is all in one.
   const mouse = (right) => `<svg viewBox="0 0 14 20"><rect x="1" y="1" width="12" height="18" rx="6" fill="rgba(17,12,34,.82)" stroke="#f1d9a4" stroke-width="1.1"/><path d="${right ? 'M7 1 a6 6 0 0 1 6 6 v2 h-6 Z' : 'M7 1 a6 6 0 0 0 -6 6 v2 h6 Z'}" fill="#f1d9a4"/><path d="M7 1 v8 M1 9 h12" stroke="#f1d9a4" stroke-width="1.1"/></svg>`;
   const artOf = (s) => `<span class="art"><img class="dim" src="ui/${s.art}.webp" alt="" draggable="false"><img class="lit" src="ui/${s.art}.webp" alt="" draggable="false"></span>`;
-  const capOf = (s, note) => (s.key === 'L' || s.key === 'R' ? `<i class="m">${mouse(s.key === 'R')}${note ? `<em>${note}</em>` : ''}</i>` : `<i>${s.key}</i>`);
+  // (what calls it: by the keys and the mouse, or by the pad in hand, drawn as that pad has it)
+  let device = 'keys';
+  const capOf = (s, note) => (device !== 'keys' && s.pad ? `<i class="m pad">${glyph(device, s.pad)}${note ? `<em>${note}</em>` : ''}</i>`
+    : s.key === 'L' || s.key === 'R' ? `<i class="m">${mouse(s.key === 'R')}${note ? `<em>${note}</em>` : ''}</i>` : `<i>${s.key}</i>`);
   const saidOf = (s, cap) => `<span class="halo"></span><svg viewBox="-20 -20 40 40"><circle class="flash" r="${(RIM * 0.99).toFixed(2)}"/><circle class="arc" r="${(RIM * 0.93).toFixed(2)}" pathLength="1" transform="rotate(-90)"/></svg><b></b>${cap}`;
   const nearOf = (s) => `<div class="sp" data-k="${s.k}" style="--c:${s.c}">${artOf(s)}${saidOf(s, '')}</div>`;
   // A life: the painted frame, and under it, seen through its two windows, the wizard's face and the life itself;
@@ -225,7 +234,7 @@ export function createDuelHud({ rules, camera }) {
     gems.setAttribute('transform', `translate(${GEMS(list.length)} ${FRAME.border.foot + 50})`);
   }
   function drawSpells(dt, you) {
-    const shown = spells.filter((s) => !s.needs || rules[s.needs].on), key = `${shown.map((s) => s.k).join()} ${rules.spark.on}`;
+    const shown = spells.filter((s) => !s.needs || rules[s.needs].on), key = `${shown.map((s) => s.k).join()} ${rules.spark.on} ${device}`;
     if (key !== laid) { laid = key; lay(shown); }
     for (const s of spells) {
       const k = s.k, left = k === 'dash' ? (you.dashes > 0 ? 0 : you.wait.dash) : you.wait[s.wait ?? k];
@@ -394,6 +403,7 @@ export function createDuelHud({ rules, camera }) {
 
   return {
     el: hud, pool, mark, lives,
+    get device() { return device; }, set device(v) { device = v || 'keys'; },
     /** A spell has taken so much from a wizard. kind: fire, blast or frost; at: where on them; mine: it was yours;
      *  quiet: it wears them down without a blow (frost); slain: it ended them. */
     harm({ who, amount, kind, at, mine, quiet, slain }) {

@@ -600,7 +600,7 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     addEventListener('keyup', (e) => { if (e.code === 'KeyQ') held.blast = false; if (e.code === 'KeyE') held.frost = false; });
     addEventListener('blur', () => { held.bolt = held.ward = held.blast = held.frost = false; });
   }
-  let moved = [0, 0], upHeld = false, stepsSeen = 0;
+  let moved = [0, 0], upHeld = false, stepsSeen = 0, pad = null;
   function aimYou() {
     const w = you, want = w.wants;
     camera.getWorldDirection(dir);
@@ -616,8 +616,8 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
     want.on.copy(hit.point);
     // (a press shorter than a frame is still a press: it is held for the one frame after it, and no longer. Kept until
     // a spell could begin, a click made in the count before a round was cast by itself as the round began.)
-    want.bolt = held.bolt || held.tap; held.tap = false;
-    want.ward = held.ward; want.frost = held.frost; want.up = upHeld;
+    want.bolt = held.bolt || held.tap || Boolean(pad?.fire); held.tap = false;
+    want.ward = held.ward || Boolean(pad?.ward); want.frost = held.frost || Boolean(pad?.frost); want.up = upHeld;
     // (an explosion is asked for by one press)
     if (held.blast) { want.blast = true; held.blast = false; }
     if (held.wall) { want.wall = true; held.wall = false; }
@@ -750,6 +750,8 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       stand();
     },
     told, walls,
+    /** How what calls a spell is shown: 'keys', or a pad's kind ('ps', 'xbox'). */
+    set device(v) { hud.device = v; },
     /** Deaf to the keys: a menu is over the game, and what is typed is the menu's. */
     get deaf() { return Boolean(game.deaf); }, set deaf(v) { game.deaf = Boolean(v); },
     /** Whatever was pressed is forgotten: keys struck while a menu was up are not spells to cast when it goes. */
@@ -770,6 +772,9 @@ export function createDuel({ world, air, fx, scene, camera, walker, staff, me, o
       const sy = Math.sin(walker.yaw), cy = Math.cos(walker.yaw);
       moved = [inp.move.y * sy - inp.move.x * cy, inp.move.y * cy + inp.move.x * sy];
       upHeld = on && Boolean(inp.jumpHeld);
+      // (a pad: what it holds down, and what it has just pressed)
+      pad = on && !game.deaf ? inp.duel ?? null : null;
+      if (pad) { if (pad.blast) held.blast = true; if (pad.wall) held.wall = true; if (pad.dash) you.wants.dash = true; }
     },
     /** For whoever plays it without hands: holds a thing down, or lets it go; 'dash' is done at once. */
     press(what, down = true) { if (what === 'dash') you.wants.dash = true; else { held[what] = down; if (what === 'bolt' && down) held.tap = true; } },

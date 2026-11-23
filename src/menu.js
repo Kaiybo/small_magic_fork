@@ -16,7 +16,7 @@ export function createMenu({ root, name, under = '', pages, act, hear = () => {}
   let page = null, at = 0, lines = [], esc = 'back';
   const kept = {};
   root.innerHTML = `<div class="col"><h1>${name}</h1><div class="under">${under}</div><div class="page"></div><div class="body"></div></div><div class="foot">Arrows move &middot; Enter chooses &middot; Esc goes back</div>`;
-  const el = { page: root.querySelector('.page'), body: root.querySelector('.body') };
+  const el = { page: root.querySelector('.page'), body: root.querySelector('.body'), foot: root.querySelector('.foot') };
   const can = (i) => lines[i] && !lines[i].off;
   const mark = () => { for (const b of el.body.querySelectorAll('button')) b.classList.toggle('at', Number(b.dataset.i) === at); };
   function draw() {
@@ -48,6 +48,8 @@ export function createMenu({ root, name, under = '', pages, act, hear = () => {}
     get shown() { return page !== null; },
     /** Shows a page (its choice is where it was left). */
     show(to) { clearTimeout(hiding); const fresh = page === null; page = to; root.hidden = false; if (fresh) { void root.offsetWidth; } root.classList.remove('gone'); draw(); },
+    /** What is written at its foot: how it is moved and chosen in, by what is in hand. */
+    foot(html) { el.foot.innerHTML = html; },
     /** Draws the page again: what it says has changed. */
     draw,
     hide() { if (page === null) return; page = null; root.classList.add('gone'); hiding = setTimeout(() => { root.hidden = true; }, 700); },

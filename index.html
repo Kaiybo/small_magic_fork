@@ -63,6 +63,13 @@
       #lobby .keys { display: grid; grid-template-columns: max-content max-content; gap: 0.9vh 3.4vh; margin: 0 0 3vh 4.4vh; font-size: 2vh; letter-spacing: 0.04em; text-shadow: 0 0.2vh 1.2vh rgba(10, 7, 22, 0.9); }
       #lobby .keys i { font-style: normal; color: #f4dca6; }
       #lobby .foot { position: absolute; left: 9.7vh; bottom: 4.4vh; font-size: 1.45vh; font-style: italic; letter-spacing: 0.16em; opacity: 0.45; }
+      /* The marks of a controller's buttons (pads.js): flat, the game's one gold, as large as the text they stand in. */
+      .pb { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; vertical-align: -0.3em; height: 1.5em; font-style: normal; font-weight: 700; font-size: 0.86em; line-height: 1; letter-spacing: 0.02em; text-transform: none; color: #f4dca6; text-shadow: none; white-space: nowrap; }
+      .pb.pbr { width: 1.5em; min-width: 1.5em; border-radius: 50%; background: rgba(17, 12, 34, 0.86); box-shadow: inset 0 0 0 0.09em #f1d9a4; }
+      .pb.pbr svg { width: 100%; height: 100%; fill: none; stroke: #f4dca6; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .pb.pill { padding: 0 0.5em; border-radius: 0.45em; background: rgba(17, 12, 34, 0.86); box-shadow: inset 0 0 0 0.09em #f1d9a4; }
+      .pb.word { height: auto; vertical-align: baseline; font-weight: 600; font-size: 1em; letter-spacing: inherit; text-transform: inherit; }
+      #hint .pb, #lobby .foot .pb { font-size: 0.92em; }
       /* (while the title is up, nothing of a duel is written over the meadow; behind any page but the first it is out of focus) */
       body.titled #duel, body.titled #hint, body.titled #aim, body.titled #grab { display: none; }
       /* (nor while the menu is over a game) */

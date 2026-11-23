@@ -35,6 +35,7 @@ import { createDuel } from './duel.js';
 import { createNet } from './net.js';
 import { createMenu } from './menu.js';
 import { createMusic } from './music.js';
+import { glyph, kindOf, padNow, KINDS } from './pads.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -186,7 +187,8 @@ function tick(dt) {
   if (Math.abs(camera.fov - (world.fov + hole.fov + (duel?.fov ?? 0))) > 0.01) { camera.fov = world.fov + hole.fov + (duel?.fov ?? 0); camera.updateProjectionMatrix(); }
   air.uniforms.uNow.value += dt * pace - dt * back;
   const inp = input.read(dt);
-  if (deaf) { inp.move.x = inp.move.y = 0; inp.look.x = inp.look.y = 0; inp.jump = inp.jumpHeld = false; inp.sprint = false; inp.cast = null; inp.spell = 0; inp.zoom = 0; }
+  if (deaf) { inp.move.x = inp.move.y = 0; inp.look.x = inp.look.y = 0; inp.jump = inp.jumpHeld = false; inp.sprint = false; inp.cast = null; inp.spell = 0; inp.zoom = 0; inp.duel = null; inp.view = false; }
+  if (inp.view && me) third = !third;
   duel?.shape(inp);
   if (inp.cast !== null && spells) { if (inp.cast !== padCast) { padCast = inp.cast; if (padCast) spells.press(); else spells.release(); } if (inp.spell) spells.select(spells.selected + inp.spell); }
   if (inp.any) sound?.wake();
@@ -336,8 +338,27 @@ if (!capture) {
   const dom = renderer.domElement;
   let byPad = false, locked = false, device = 'keys';
   // what they are told follows what they last used: a pad left plugged in changes nothing for someone on the keys
-  const TOLD = { keys: hint.innerHTML, pad: 'Left stick moves &middot; right stick looks &middot; right trigger casts, hold for more<br>Shoulders change spell &middot; bottom button jumps &middot; press the left stick to sprint &middot; Start pauses' };
-  const useDevice = (d) => { if (d === device) return; device = d; hint.innerHTML = TOLD[d]; resume.textContent = d === 'pad' ? 'Press Start to carry on' : 'Click to carry on'; };
+  // (and a pad is shown as the kind it is: a PlayStation pad's shapes, or another's letters; `SET.pad` can say which)
+  let padKind = 'xbox';
+  const kind = () => (SET.pad === 'ps' || SET.pad === 'xbox' ? SET.pad : padKind);
+  const G = (b) => glyph(kind(), b), dot = ' &middot; ';
+  const keysTold = hint.innerHTML;
+  const padTold = () => (duel
+    ? `${G('ls')} moves${dot}${G('rs')} aims${dot}${G('south')} jumps, again in the air${dot}${G('r2')} dashes, upward with ${G('south')}<br>${G('r1')} tapped is lightning, held is fire${dot}${G('l2')} wards${dot}${G('west')} raises a wall${dot}${G('north')} sets an explosion${dot}hold ${G('l1')} for frost<br>${G('r3')} changes the view${dot}${G('start')} pauses`
+    : `${G('ls')} moves${dot}${G('rs')} looks${dot}${G('r2')} casts, hold for more${dot}${G('l1')} ${G('r1')} change spell<br>${G('south')} jumps${dot}press ${G('l3')} to sprint${dot}${G('r3')} changes the view${dot}${G('start')} pauses`);
+  let shownAs = '';
+  const showDevice = () => {
+    const as = device === 'pad' ? kind() : 'keys';
+    if (as === shownAs) return;
+    shownAs = as;
+    hint.innerHTML = as === 'keys' ? keysTold : padTold();
+    resume.textContent = as === 'keys' ? 'Click to carry on' : 'Press Start to carry on';
+    if (duel) duel.device = as;
+    menu?.foot(as === 'keys' ? `Arrows move${dot}Enter chooses${dot}Esc goes back` : `${G('dpad')} moves${dot}${G('south')} chooses${dot}${G('east')} goes back`);
+    if (menu?.shown) menu.draw();
+    told();
+  };
+  const useDevice = (d) => { if (d !== device) device = d; showDevice(); };
   // (never while another player is being fought: their page goes on, and so must this)
   // (stopped, the menu is over it: to carry on, to see the controls, to change a setting, or to leave)
   const setPaused = (v) => {
@@ -366,6 +387,7 @@ if (!capture) {
   const start = (pad) => {
     if (begun) return;
     if (titled) { fromTitle(); duel.again(rulesKey); duel.forget(); }
+    input.hush = true;
     begun = true; byPad = pad;
     title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
     if (!pad && !testing) dom.requestPointerLock?.()?.catch?.(() => {});
@@ -379,9 +401,9 @@ if (!capture) {
   const WHY = { left: 'Your rival left', lost: 'The connection was lost', room_full: 'That duel is full', room_not_found: 'That duel is over', room_needs_update: 'Reload the page to play' };
   let copied = null;
   // (in a game with the mouse let go and no menu up, they are told how to take it up again)
-  const told = () => { if (grab) grab.hidden = !(begun && !paused && !locked && !menu?.shown && !testing); };
+  const told = () => { if (grab) grab.hidden = !(begun && !paused && !locked && !menu?.shown && !testing && device !== 'pad'); };
   // (what is kept from one visit to the next)
-  const SET = { sound: true, music: true, piece: 'achaidh', menu: 'paper', behind: true, look: 2 };
+  const SET = { sound: true, music: true, piece: 'achaidh', menu: 'paper', behind: true, look: 2, pad: 'auto' };
   const MENUS = [['paper', 'paper'], ['clicks', 'soft clicks'], ['balafon', 'a balafon'], ['off', 'none']];
   try { Object.assign(SET, JSON.parse(localStorage.getItem('small-magic.settings') ?? '{}')); } catch { /* nothing kept */ }
   const LOOK = [0.6, 0.8, 1, 1.3, 1.7], LOOKS = ['slow', 'gentle', 'as made', 'quick', 'fast'], look0 = input.sensitivity;
@@ -389,7 +411,7 @@ if (!capture) {
     if (sound) sound.quiet = !SET.sound;
     if (music) { music.quiet = !SET.sound; music.off = !SET.music; music.piece = SET.piece; }
     third = Boolean(SET.behind) && Boolean(me) && !q.has('first');
-    input.sensitivity = look0 * (LOOK[SET.look] ?? 1);
+    input.sensitivity = look0 * (LOOK[SET.look] ?? 1); input.padLook = LOOK[SET.look] ?? 1;
     try { localStorage.setItem('small-magic.settings', JSON.stringify(SET)); } catch { /* nowhere to keep it */ }
   };
   // The title's music (music.js): on while the title is up, and waiting for the first key or click as all sound must.
@@ -420,7 +442,10 @@ if (!capture) {
     rules: () => ({ title: 'Rules', text: '<p class="small">Which rules a duel is fought by, while they are being tried</p>', lines: [...Object.entries(duel.sets).map(([k, v]) => ({ do: 'pick', rules: k, text: v.name, on: k === rulesKey })), BACK] }),
     controls: () => ({
       title: 'Controls',
-      text: `<div class="keys">${(duel ? [['W A S D', 'Move'], ['Space', 'Jump, and again in the air'], ['Shift', 'Dash; upward with Space'], ['Left button, tapped', 'Lightning'], ['Left button, held', 'Fire, larger the longer'], ['Right button', 'Ward'], ['F', 'Wall of stone'], ['Q or the wheel', 'Explosion'], ['E, held', 'Frost'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off']]
+      text: `<div class="keys">${(device === 'pad' ? (duel
+        ? [[G('ls'), 'Move'], [G('rs'), 'Aim'], [G('south'), 'Jump, and again in the air'], [G('r2'), `Dash; upward with ${G('south')} held`], [`${G('r1')} tapped`, 'Lightning'], [`${G('r1')} held`, 'Fire, larger the longer'], [G('l2'), 'Ward'], [G('west'), 'Wall of stone'], [G('north'), 'Explosion'], [`${G('l1')} held`, 'Frost'], [G('r3'), 'Change the view'], [G('start'), 'Pause']]
+        : [[G('ls'), 'Move'], [G('rs'), 'Look'], [G('l3'), 'Sprint'], [G('south'), 'Jump'], [G('r2'), 'Cast; hold for more'], [`${G('l1')} ${G('r1')}`, 'Change spell'], [G('r3'), 'Change the view'], [G('start'), 'Pause']])
+        : duel ? [['W A S D', 'Move'], ['Space', 'Jump, and again in the air'], ['Shift', 'Dash; upward with Space'], ['Left button, tapped', 'Lightning'], ['Left button, held', 'Fire, larger the longer'], ['Right button', 'Ward'], ['F', 'Wall of stone'], ['Q or the wheel', 'Explosion'], ['E, held', 'Frost'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off']]
         : [['W A S D', 'Move'], ['Shift', 'Sprint'], ['Space', 'Jump'], ['Left button', 'Cast; hold for more'], ['1 to 8, or the wheel', 'Change spell'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off'], ['H', 'Hide the line of controls']]).map(([a, b]) => key(a, b)).join('')}</div>`,
       lines: [BACK],
     }),
@@ -433,6 +458,7 @@ if (!capture) {
         music && !begun && { do: 'piece', text: 'Piece', value: music.pieces.find((p) => p.id === SET.piece)?.name ?? '', off: !SET.music || !SET.sound },
         { do: 'view', text: 'View', value: SET.behind ? 'from behind him' : 'through his eyes' },
         { do: 'look', text: 'Looking about', value: LOOKS[SET.look] ?? 'as made' },
+        { do: 'padkind', text: 'Controller shown as', value: KINDS.find(([k]) => k === SET.pad)?.[1] ?? KINDS[0][1] },
         BACK,
       ],
     }),
@@ -449,7 +475,7 @@ if (!capture) {
   };
   const page = (to) => { document.body.classList.toggle('blurred', to !== 'main' && !net?.playing); document.body.classList.toggle('menued', begun); if (begun) { deaf = true; if (duel) duel.deaf = true; spells?.release(); } menu.show(to); told(); };
   // (the menu taken off a game that goes on: the keys are the wizard's again, and nothing typed meanwhile is cast)
-  const shut = () => { menu.hide(); document.body.classList.remove('blurred', 'menued'); deaf = false; if (duel) { duel.deaf = false; duel.forget(); } told(); };
+  const shut = () => { menu.hide(); document.body.classList.remove('blurred', 'menued'); deaf = false; input.hush = true; if (duel) { duel.deaf = false; duel.forget(); } told(); };
   // Out of a game, back to the title. (The sandbox is a different loading of the page: it is left by loading the other.)
   const leave = () => {
     if (!duel) { const u = new URL(location.href); u.searchParams.delete('sandbox'); location.href = u.toString(); return; }
@@ -465,7 +491,7 @@ if (!capture) {
       const act = l.do;
       if (act === 'resume') { dom.requestPointerLock?.()?.catch?.(() => {}); if (net?.playing) shut(); else setPaused(false); return; }
       if (act === 'leave') return leave();
-      if (act === 'practise') start(false);
+      if (act === 'practise') start(device === 'pad');
       else if (act === 'friend') { copied = null; net.friend(); }
       else if (act === 'quick') net.quick();
       else if (act === 'copy') net.invite().then((r) => { copied = r; menu.draw(); });
@@ -477,10 +503,12 @@ if (!capture) {
       else if (act === 'piece') { const all = music.pieces, i = all.findIndex((p) => p.id === SET.piece); SET.piece = all[(i + 1) % all.length].id; settle(); menu.draw(); }
       else if (act === 'view') { SET.behind = !SET.behind; settle(); menu.draw(); }
       else if (act === 'look') { SET.look = (SET.look + 1) % LOOK.length; settle(); menu.draw(); }
+      else if (act === 'padkind') { const i = KINDS.findIndex(([k]) => k === SET.pad); SET.pad = KINDS[(i + 1) % KINDS.length][0]; settle(); showDevice(); menu.draw(); }
       else if (act === 'back') { if (!begun && (net?.state.phase === 'waiting' || net?.state.phase === 'joining')) net.leave(); else page(begun ? 'pause' : 'main'); }
       else if (pages[act]) page(act);
     },
   }) : null;
+  showDevice();
   // (what the menu shows follows what is going on with the other player)
   const draw = () => {
     if (!menu || !titled) return;
@@ -503,7 +531,7 @@ if (!capture) {
   onNet = (s) => {
     if (s.phase === 'playing' && !begun) {
       // the other player is here: the title goes, and the page runs whatever the mouse is doing
-      fromTitle();
+      fromTitle(); input.hush = true;
       begun = true; paused = false; pauseEl.hidden = true;
       title.classList.add('gone'); setTimeout(() => { if (begun) title.hidden = true; }, 1400);
       dom.requestPointerLock?.()?.catch?.(() => {});
@@ -538,14 +566,29 @@ if (!capture) {
     if (duel && KEYS[e.code] && !e.repeat && (!net.playing || net.state.maker)) pickRules(KEYS[e.code]);
   });
   addEventListener('mousedown', () => { useDevice('keys'); if (!begun) { if (!titleOn) start(false); } else if (paused) { if (!menu) { dom.requestPointerLock?.()?.catch?.(() => {}); setPaused(false); } } else if (!locked && !menu?.shown && !testing) dom.requestPointerLock?.()?.catch?.(() => {}); });
-  // a pad has no click: any of its buttons begins, and Start stops and starts again (looked for even while stopped)
+  // A pad, looked at every frame, even while the game is stopped: any of its buttons says it is what is in hand; in a
+  // menu its d-pad or left stick moves, its bottom button chooses and its right one goes back; and Start stops the
+  // game and starts it again (against another player, lays the menu over the fight and takes it off).
+  const was = { start: false, south: false, east: false, way: 0, since: 0, last: performance.now() };
   const padWatch = () => {
-    const pad = testing || q.has('nopad') ? null : [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
-    const any = pad?.buttons.some((b, i) => i !== 16 && b.pressed), startDown = Boolean(pad?.buttons[9]?.pressed);
+    const pad = testing || q.has('nopad') ? null : padNow();
+    const now = performance.now(), dt = (now - was.last) / 1000; was.last = now;
+    const down = (i) => Boolean(pad?.buttons[i]?.pressed);
+    const any = Boolean(pad?.buttons.some((b, i) => i !== 16 && (b.pressed || b.value > 0.4))), tilt = pad ? Math.max(...pad.axes.slice(0, 4).map(Math.abs)) : 0;
+    if (pad && (any || tilt > 0.5)) { padKind = kindOf(pad.id); useDevice('pad'); if (begun) byPad = true; }
     if (any && !begun && !titleOn) start(true);
-    else if (begun && startDown && !padWatch.was) { byPad = true; setPaused(!paused); }
-    if (any) { useDevice('pad'); if (begun) byPad = true; }
-    padWatch.was = startDown;
+    const startDown = down(9), south = down(0), east = down(1);
+    if (menu?.shown) {
+      // (held, a way goes on being stepped: after a moment, and then quickly)
+      const ay = pad?.axes[1] ?? 0, way = down(12) || ay < -0.6 ? -1 : down(13) || ay > 0.6 ? 1 : 0;
+      if (way !== was.way) { was.since = 0; if (way) menu.key({ code: way < 0 ? 'ArrowUp' : 'ArrowDown' }); }
+      else if (way) { was.since += dt; if (was.since > 0.42) { was.since -= 0.13; menu.key({ code: way < 0 ? 'ArrowUp' : 'ArrowDown' }); } }
+      was.way = way;
+      if (south && !was.south) menu.key({ code: 'Enter' });
+      else if (east && !was.east) menu.key({ code: 'Escape' });
+      else if (startDown && !was.start && begun) { if (paused) setPaused(false); else if (net?.playing) shut(); }
+    } else if (begun && startDown && !was.start) { byPad = true; if (net?.playing) page('pause'); else setPaused(true); }
+    was.start = startDown; was.south = south; was.east = east;
     requestAnimationFrame(padWatch);
   };
   requestAnimationFrame(padWatch);
