@@ -1,7 +1,8 @@
 // Puts the built game (dist/) on Patch as a version that is uploaded and checked but not released, and prints its
 // test link: the play page for that version, with sign-in, rooms and direct links, for whoever is given the link.
 // It stops there: nothing is tested on this PC, nothing is submitted, and players of the game never get it.
-//   node tools/patch-test-link.mjs <owner/slug> [--version x.y.z to carry on one already uploaded]
+//   node tools/patch-test-link.mjs <owner/slug> [--version x.y.z to carry on one already uploaded] [--with more.json]
+// --with: a JSON file of what else the release is made with (recipe, changelog, version, commit, tag).
 // It talks to Patch through `pch mcp` (Patch's own tools, signed in as pch is), so no key is read or shown here.
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const here = resolve(fileURLToPath(import.meta.url), '..', '..'), dist = resolve(here, 'dist');
 const args = process.argv.slice(2), project = args.find((a) => a.includes('/')), at = args.indexOf('--version');
 if (!project) throw new Error('Which project? owner/slug');
+const more = args.includes('--with') ? JSON.parse(readFileSync(args[args.indexOf('--with') + 1], 'utf8')) : {};
 const files = [];
 (function walk(d) { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.name.startsWith('.')) continue; const f = join(d, e.name); if (e.isDirectory()) walk(f); else { const b = readFileSync(f); files.push({ path: relative(dist, f).split(sep).join('/'), sha256: createHash('sha256').update(b).digest('hex'), size: b.length }); } } })(dist);
 
@@ -32,7 +34,7 @@ try {
   pch.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
   let version = at >= 0 ? args[at + 1] : null, answer;
   if (!version) {
-    answer = await tool('publish', { project, files, root: dist });
+    answer = await tool('publish', { project, files, root: dist, ...more });
     mkdirSync(resolve(here, '.rig'), { recursive: true });
     writeFileSync(resolve(here, '.rig/publish-answer.json'), JSON.stringify(answer, null, 1));
     version = answer.version ?? answer.release?.version;
