@@ -28,7 +28,7 @@ try {
     const problems = [];
     p.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 300) + ' ' + (e.stack ?? '').split('\n').slice(1, 3).join(' | ').slice(0, 300)));
     p.on('console', (m) => { if (m.type() === 'error' && !/404|GPU stall/.test(m.text())) problems.push(m.text().slice(0, 300)); });
-    await p.goto(`${at}${at.includes('?') ? '&' : '?'}nopad`);
+    await p.goto(`${at}${at.includes("?") ? "&" : "?"}nopad&dev`);
     await p.waitForFunction(() => document.querySelector('iframe')?.src);
     const f = p.frames().find((x) => x !== p.mainFrame());
     await f.waitForFunction(() => window.lab?.ready, null, { timeout: 120000 });

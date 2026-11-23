@@ -287,11 +287,19 @@ export async function loadWizard({ air, world, scene, url = './people/wizard.glb
     }
     const giveAll = (key, lo, up, t) => { const k = acts[key]; if (!k) return; k.lo.setEffectiveWeight(lo); k.up.setEffectiveWeight(up); if (t !== undefined) k.lo.time = k.up.time = THREE.MathUtils.clamp(t, 0, k.seconds - 1e-3); };
     const round = (key, phase) => (((phase % 1) + 1) % 1) * acts[key].seconds;
+    // (his standing move does not end quite as it begins, and looped his arm ticked each time round: it is played
+    // forward and back again instead, at the same pace)
+    const sway = (key, phase) => { const f = (((phase / 2) % 1) + 1) % 1; return (1 - Math.abs(2 * f - 1)) * acts[key].seconds; };
 
     // how he is: what is asked of him (set by `drive`), and what he has made of it so far
     const is = { vx: 0, vz: 0, grounded: true, circle: 0, kick: 0, pour: false, ward: false, struck: 0, dead: false, colour: new THREE.Color('#58d8ff'), power: 1 };
     const got = { f: 0, l: 0, step: 0, breath: 0, air: 0, off: 0, spell: null, last: 'quick', t: 0, share: 0, aim: 0, kicked: 0, gathered: 0, ward: 0, hurt: 9, seen: 0, dead: 0, fell: 0 };
     let shown = null;
+    // (His joints as the moves left them, before his staff was stood up, pointed or closed on. three's mixer writes a joint
+    // only when the moves give it another value than last frame, and two frames of a move can be the same: then what
+    // was done to the joint last frame would be done again on top, and the staff flicked over for a frame. So each frame
+    // begins from the joints as the moves left them.)
+    const joints = []; figure.traverse((o) => { if (o.isBone) joints.push({ o, q: o.quaternion.clone() }); });
     function move(dt) {
       // which way he goes, as he faces: forward and to his left (m/s), eased so that a change of mind is a change of step
       const sy = Math.sin(body.rotation.y), cy = Math.cos(body.rotation.y), k = dt > 0 ? 1 - Math.exp(-dt * 12) : 1;
@@ -337,7 +345,7 @@ export async function loadWizard({ air, world, scene, url = './people/wizard.glb
       const blow = got.hurt < 0.42 ? Math.sin(Math.PI * got.hurt / 0.42) * 0.75 * (1 - got.dead) : 0, rest = (1 - blow) * (1 - got.dead);
       const give = (key, lo, up, t) => giveAll(key, lo * rest, up * rest, t);
 
-      for (const [k2, s] of Object.entries(share)) give(k2, s * (1 - got.off) * (1 - legs), s * (1 - got.off) * (1 - arms) + (k2 === 'idle' ? still : 0), round(k2, k2 === 'idle' ? got.breath : got.step));
+      for (const [k2, s] of Object.entries(share)) give(k2, s * (1 - got.off) * (1 - legs), s * (1 - got.off) * (1 - arms) + (k2 === 'idle' ? still : 0), k2 === 'idle' ? sway(k2, got.breath) : round(k2, got.step));
       give('jump', got.off * (1 - legs), got.off * (1 - arms), 0.22 + got.air * 0.9);
       for (const k2 of ['quick', 'big']) give(k2, k2 === got.last ? legs : 0, k2 === got.last ? got.share : 0, k2 === got.last ? got.t : undefined);
       give('block', 0, wards, 0.6 + 0.4 * Math.sin(got.breath * 3));
@@ -371,7 +379,9 @@ export async function loadWizard({ air, world, scene, url = './people/wizard.glb
       names: Object.keys(recorded).sort(), seconds: (name) => recorded[name]?.duration ?? 0,
       update(dt, eye) {
         if (!shown) move(dt);
+        for (const j of joints) j.o.quaternion.copy(j.q);
         mixer.update(0);
+        for (const j of joints) j.q.copy(j.o.quaternion);
         body.updateMatrixWorld(true);
         if (got.aim > 0.003) pointStaff(ramp(got.aim, 0, 1));
         carryStaff(dt);

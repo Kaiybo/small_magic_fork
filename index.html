@@ -71,6 +71,8 @@
       .pb.word { height: auto; vertical-align: baseline; font-weight: 600; font-size: 1em; letter-spacing: inherit; text-transform: inherit; }
       #hint .pb, #lobby .foot .pb { font-size: 0.92em; }
       /* (while the title is up, nothing of a duel is written over the meadow; behind any page but the first it is out of focus) */
+      /* the rule set's name under the round: only with ?dev */
+      body:not(.dev) #duel .round em { display: none; }
       body.titled #duel, body.titled #hint, body.titled #aim, body.titled #grab { display: none; }
       /* (nor while the menu is over a game) */
       body.menued #duel, body.menued #hint, body.menued #aim, body.menued #spells { visibility: hidden; }
