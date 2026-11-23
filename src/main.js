@@ -1,6 +1,7 @@
 // Magic: a meadow, seen through the eyes of whoever is walking in it, staff in hand.
 //   ?capture       no clock: window.lab.step(dt, n) advances it (for stills and films)
-//   ?patch-test=1  as Patch's test opens it: it begins by itself once loaded, never pauses, and reads no controller
+//   ?patch-test=1  as Patch's test opens it: it begins by itself once loaded, never pauses, and reads no controller;
+//                  the rival walks about and never attacks, so whoever is walked by the test's keys is never down
 //   ?nostaff       the staff is not drawn
 //   ?marks         a burnt patch and a frozen one by the start
 //   ?noruin        no ruin (the thing there is to break), and so no physics
@@ -176,7 +177,7 @@ if (sound && !capture) {
 if (sound && spells) spells.hear = (what, o) => sound.cue(what, o);
 
 // The duel: you and the other wizard, by the same rules.
-const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm'), asleep: q.has('asleep'), set: q.get('rules') ?? 'duel' }) : null;
+const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm') || testing, asleep: q.has('asleep'), set: q.get('rules') ?? 'duel' }) : null;
 // Another player to fight, where the game is played on Patch (net.js); what the page does about it is said further down.
 let onNet = null;
 const net = duel ? createNet({ duel, onChange: (s) => onNet?.(s) }) : null;
@@ -633,6 +634,20 @@ if (!capture) {
   // (a duel: the cover goes, and there is the meadow with the menu over it)
   if (titleOn) { title.classList.add('gone'); setTimeout(() => { title.hidden = true; }, 1400); toTitle('main'); }
   if (testing) start(false);
+  // (Patch's test holds the walking keys for a few seconds, several times over, and looks for the picture moving each
+  // time: so once they have been let go a while, the duel is begun again, and he walks from his own end each time and
+  // not into the ring's edge.)
+  if (testing && duel) {
+    const walk = new Set(); let idle = 0, from = null;
+    addEventListener('keydown', (e) => { if (['KeyW', 'ArrowUp'].includes(e.code)) walk.add(e.code); });
+    addEventListener('keyup', (e) => walk.delete(e.code));
+    setInterval(() => {
+      if (!begun || duel.game.phase !== 'fight') { from = null; idle = 0; return; }
+      from ??= { x: walker.feet.x, z: walker.feet.z };
+      idle = walk.size ? 0 : idle + 0.25;
+      if (idle >= 2 && Math.hypot(walker.feet.x - from.x, walker.feet.z - from.z) > 3) { from = null; idle = 0; duel.again(rulesKey); }
+    }, 250);
+  }
   // (opened from a friend's link: straight into their room)
   net?.launched().then((code) => { if (code) net.join(code); });
 }
