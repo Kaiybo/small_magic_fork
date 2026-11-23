@@ -2,7 +2,7 @@
 // free to use in a game, but not to pass on as files, so they are not in this repo (MISSING_ASSETS.md). With none of
 // them the game still sounds: every sound has a part made in code (src/sound.js).
 //
-//   node tools/sounds.mjs fetch   downloads the 50 recordings, about 830 MB, one by one from Sonniss's official mirror
+//   node tools/sounds.mjs fetch   downloads the 62 recordings, about 900 MB, one by one from Sonniss's official mirror
 //                                 into ./sonniss (skipping any already there), then cuts them
 //   node tools/sounds.mjs check   says which of the game's sound files are in public/audio and which are missing
 //   node tools/sounds.mjs         cuts them from recordings already on disk (also: `cut`)

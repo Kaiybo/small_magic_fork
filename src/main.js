@@ -40,7 +40,11 @@ import { glyph, kindOf, padNow, KINDS } from './pads.js';
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
 // A duel, unless the sandbox is asked for: no buildings to break, and the duel's own spells in place of the sandbox's.
-const duelling = !q.has('sandbox') && !q.has('nowizard');
+// (And unless there is no wizard to fight as: a copy of the repository has none, and is the sandbox. Said further down.)
+let duelling = !q.has('sandbox') && !q.has('nowizard');
+// What is missing from this copy, said where it is seen: one line at the foot of the page.
+const lacking = [];
+const lack = (text) => { lacking.push(text); const note = document.getElementById('note'); if (note) { note.textContent = lacking.join(' · '); note.hidden = false; } };
 if (q.has('shot')) document.body.classList.add('shot');
 const timings = {};
 let mark = performance.now();
@@ -110,6 +114,12 @@ if (staff) { staff.resize(innerWidth / innerHeight); fitting.push(() => staff.re
 // Wizards: the figure every player is seen as. One is your own, seen only when the view is from behind him (V);
 // the other stands for another player, and for now goes through what a player does by himself, a few paces along the way.
 const wizards = q.has('nowizard') ? null : await loadWizard({ air, world, scene }).catch((e) => { console.warn('no wizard:', e?.message ?? e); return null; });
+// (no wizard in this copy: then there is no duel, and it is the sandbox whole, with its spells and its buildings)
+if (duelling && !wizards) {
+  duelling = false;
+  lack('No duel here: the wizard is not in this copy (MISSING_ASSETS.md says how to get him)');
+  console.info('Duel: none, since public/people/wizard.glb is not here. MISSING_ASSETS.md in the repo says what he is and how to get him. The sandbox plays as it is.');
+}
 const other = wizards?.make() ?? null, me = wizards?.make() ?? null;
 if (other) { const s = world.start; other.place(s.x + Math.sin(s.yaw) * 7, s.z + Math.cos(s.yaw) * 7, s.yaw + Math.PI); }
 const drill = other && !q.has('still') && !duelling ? rehearse(other, world) : null;
@@ -135,7 +145,7 @@ await turn();
 const ruin = q.has('noruin') || duelling ? null : await createRuin({ air, meadow: world, scene, fx, say, turn }).catch((e) => { console.warn('no buildings:', e); return null; });
 if (ruin) world.blockers = (f) => ruin.block(f);
 // (no WebGPU, or it failed: the meadow and the spells are all there, the buildings are not, and they are told why)
-else if (!q.has('noruin') && !duelling) { const note = document.getElementById('note'); if (note) { note.textContent = 'No buildings here: this browser has no WebGPU'; note.hidden = false; } }
+else if (!q.has('noruin') && !duelling) lack('No buildings here: this browser has no WebGPU');
 lap('ruin');
 const flames = createFlames(air);
 scene.add(flames.mesh);
@@ -277,7 +287,7 @@ void head;
 
 say('Letting the light in');
 await turn();
-if (!capture) await renderer.compileAsync(scene, camera);
+if (!capture) await post.compile(scene, camera, staff);
 lap('shaders');
 // The first frames are drawn before Patch is told the demo is ready, and each is waited for: the card builds a
 // good deal the first time it draws a thing, after JavaScript has gone on, and that must not land after ready.
@@ -437,7 +447,9 @@ if (!capture) {
       after: online ? '' : '<p class="small">Duels against other players are played on Patch</p>',
     }),
     friend: () => ({ title: 'Play a friend', text: `<p>Send your friend the link</p>${copied && !copied.copied ? `<p class="link">${copied.link}</p>` : ''}`, lines: [{ do: 'copy', text: copied?.copied ? 'Link copied' : 'Copy link' }, BACK] }),
-    quick: () => ({ title: 'Quick match', text: '<p>Looking for a rival</p>', lines: [BACK] }),
+    // (nobody may be looking just then: the wait can be spent against the game's own rival, and the match begins
+    // over it when someone comes)
+    quick: () => ({ title: 'Quick match', text: '<p>Looking for a rival</p>', lines: [{ do: 'warmup', text: 'Practise while you wait' }, BACK] }),
     joining: () => ({ title: 'Play a friend', text: '<p>Joining</p>', lines: [] }),
     rules: () => ({ title: 'Rules', text: '<p class="small">Which rules a duel is fought by, while they are being tried</p>', lines: [...Object.entries(duel.sets).map(([k, v]) => ({ do: 'pick', rules: k, text: v.name, on: k === rulesKey })), BACK] }),
     controls: () => ({
@@ -473,13 +485,18 @@ if (!capture) {
       lines: [BACK],
     }),
   };
+  // Looking for a rival while practising: said on the page, and what it says when one comes.
+  let warming = false, seekT = 0;
+  const seek = document.getElementById('seek');
+  const seekSay = (text, ms = 0) => { if (!seek) return; clearTimeout(seekT); seek.hidden = !text; seek.textContent = text ?? ''; seek.classList.toggle('here', ms > 0); if (ms) seekT = setTimeout(() => { seek.hidden = true; }, ms); };
   const page = (to) => { document.body.classList.toggle('blurred', to !== 'main' && !net?.playing); document.body.classList.toggle('menued', begun); if (begun) { deaf = true; if (duel) duel.deaf = true; spells?.release(); } menu.show(to); told(); };
   // (the menu taken off a game that goes on: the keys are the wizard's again, and nothing typed meanwhile is cast)
   const shut = () => { menu.hide(); document.body.classList.remove('blurred', 'menued'); deaf = false; input.hush = true; if (duel) { duel.deaf = false; duel.forget(); } told(); };
   // Out of a game, back to the title. (The sandbox is a different loading of the page: it is left by loading the other.)
   const leave = () => {
     if (!duel) { const u = new URL(location.href); u.searchParams.delete('sandbox'); location.href = u.toString(); return; }
-    if (net?.playing) net.leave();
+    if (net?.playing || warming) net.leave();
+    warming = false; seekSay(null);
     begun = false; paused = false; menuUp = false; sound?.dull(false); document.exitPointerLock?.();
     if (net) net.state.why = null;
     toTitle('main');
@@ -494,6 +511,7 @@ if (!capture) {
       if (act === 'practise') start(device === 'pad');
       else if (act === 'friend') { copied = null; net.friend(); }
       else if (act === 'quick') net.quick();
+      else if (act === 'warmup') { warming = true; seekSay('Looking for a rival'); start(device === 'pad'); }
       else if (act === 'copy') net.invite().then((r) => { copied = r; menu.draw(); });
       else if (act === 'sandbox') { const u = new URL(location.href); u.searchParams.set('sandbox', ''); location.href = u.toString().replace('sandbox=', 'sandbox'); }
       else if (act === 'pick') pickRules(l.rules);
@@ -529,7 +547,18 @@ if (!capture) {
   };
   if (duel) { net.setRules(rulesKey); duel.use(rulesKey); }
   onNet = (s) => {
-    if (s.phase === 'playing' && !begun) {
+    if (warming && s.phase === 'playing') {
+      // a rival has come while the wait was being spent practising: the match begins over the practice, from its
+      // first round, whatever was going on (a menu up, the game stopped)
+      warming = false;
+      seekSay('Your rival is here', 3200);
+      if (paused) setPaused(false);
+      if (menu?.shown) shut();
+      input.hush = true; duel.forget();
+    } else if (warming && s.phase !== 'waiting' && s.phase !== 'joining') {
+      // (the looking came to nothing: the practice goes on as plain practice)
+      warming = false; seekSay(null);
+    } else if (s.phase === 'playing' && !begun) {
       // the other player is here: the title goes, and the page runs whatever the mouse is doing
       fromTitle(); input.hush = true;
       begun = true; paused = false; pauseEl.hidden = true;

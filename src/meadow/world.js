@@ -22,10 +22,17 @@ const STEPS = [[-0.9, 6.3], [-0.4, 5.2], [0.1, 4.2], [0.5, 3.2], [0.9, 2.3]];
 
 function along(line) {
   const seg = line.slice(1).map(([x1, z1], i) => { const [x0, z0] = line[i], dx = x1 - x0, dz = z1 - z0; return { x0, z0, dx, dz, l2: dx * dx + dz * dz }; });
+  // (asked a few hundred thousand times as the ground is made: squares compared, and one root taken at the end)
   return (x, z) => {
-    let best = 1e9;
-    for (const s of seg) { const t = Math.min(1, Math.max(0, ((x - s.x0) * s.dx + (z - s.z0) * s.dz) / s.l2)); best = Math.min(best, Math.hypot(x - s.x0 - s.dx * t, z - s.z0 - s.dz * t)); }
-    return best;
+    let best = 1e18;
+    for (let i = 0; i < seg.length; i++) {
+      const s = seg[i];
+      let t = ((x - s.x0) * s.dx + (z - s.z0) * s.dz) / s.l2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = x - s.x0 - s.dx * t, ez = z - s.z0 - s.dz * t, d2 = ex * ex + ez * ez;
+      if (d2 < best) best = d2;
+    }
+    return Math.sqrt(best);
   };
 }
 const streamLine = new THREE.CatmullRomCurve3(STREAM.map(([x, z]) => V(x, 0, z))).getPoints(90).map((p) => [p.x, p.z]);

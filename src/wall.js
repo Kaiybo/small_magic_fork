@@ -160,7 +160,10 @@ export function createWalls({ scene, world, fx, camera, rules, sound = null, sha
     /** Every wall gone at once (a round beginning). */
     clear() { for (const w of walls) { w.on = w.solid = false; w.group.visible = false; } flying.length = 0; chips.count = 0; },
     update(dt) {
-      if (warm > 0 && --warm === 0 && !walls[0].on) walls[0].group.visible = false;
+      // (the first frames drawn, while the game loads: one wall is drawn far under the ground, so that what the card
+      // builds for a wall and for its shadow is built then, and not the first time a wall is raised. It is shown here
+      // each frame, since a round beginning clears every wall away.)
+      if (warm > 0) { warm--; if (!walls[0].on) walls[0].group.visible = warm > 0; }
       const U = rules();
       for (const w of walls) {
         if (!w.on) continue;

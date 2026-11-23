@@ -1,11 +1,17 @@
 # Turns the wizard and his recorded moves (mixamo/raw: one figure standing with his arms out, and one file a move)
 # into the one file the game loads: mixamo/wizard.glb, with wizard.json saying what is in it.
-#   blender -b --factory-startup -P tools/wizard.py -- <raw folder> <out folder>
+#   blender -b --factory-startup -P tools/wizard.py -- <raw folder> <out folder> [--all]
+# Only the moves the game plays (MOVES in src/wizard.js, the same names as KEEP below) go into the file: every player
+# downloads it. --all puts in every move found in the raw folder, for looking through them (tools/wizard-strip.mjs).
 # The figure and the moves may ship inside the game but never be passed on as files, so mixamo/ stays out of the
 # repository (MISSING_ASSETS.md).
 import bpy, sys, os, json
 args = sys.argv[sys.argv.index('--') + 1:]
 RAW, OUT = args[0], args[1]
+ALL = '--all' in args
+KEEP = ['standing idle'] + ['standing %s %s' % (g, w) for g in ('walk', 'run') for w in ('forward', 'back', 'left', 'right')] + [
+    'standing sprint forward', 'standing jump running', 'standing 1h magic attack 01', 'standing 2h magic attack 01',
+    'standing block idle', 'standing react small from front', 'standing react death backward']
 FIGURE = 'Ch39_nonPBR.fbx'
 MAXPX = 2048
 def log(*a): print('WIZ', *a, flush=True)
@@ -34,6 +40,7 @@ info = {'clips': {}, 'crown': round(top, 3), 'tris': tris}
 tracks = []
 for f in sorted(os.listdir(RAW), key=str.lower):
     if not f.lower().endswith('.fbx') or f == FIGURE: continue
+    if not ALL and f[:-4].lower() not in KEEP: continue
     before, acts = set(bpy.data.objects), set(bpy.data.actions)
     bpy.ops.import_scene.fbx(filepath=os.path.join(RAW, f), automatic_bone_orientation=False)
     act = next(a for a in bpy.data.actions if a not in acts)
@@ -43,6 +50,8 @@ for f in sorted(os.listdir(RAW), key=str.lower):
     info['clips'][key] = {'frames': int(act.frame_range[1] - act.frame_range[0]), 'seconds': round((act.frame_range[1] - act.frame_range[0]) / 30, 3)}
     tracks.append((key, act))
 log('clips', len(tracks))
+missing = [k for k in KEEP if k not in info['clips']]
+if missing: log('MISSING moves the game plays:', missing)
 
 rig.animation_data_create()
 rig.animation_data.action = None

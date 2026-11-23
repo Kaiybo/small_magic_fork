@@ -77,6 +77,11 @@
       #view canvas { transition: filter 0.45s ease; }
       body.blurred #view canvas { filter: blur(1.1vh) brightness(0.72) saturate(0.9); }
       /* (fighting another player, the page goes on when the mouse is let go: they are told how to take it up again) */
+      /* While a rival is looked for and the wait is spent practising: said quietly, under the round. */
+      #seek { position: fixed; left: 50%; top: 17.5%; transform: translateX(-50%); z-index: 4; font-size: 1.5vh; letter-spacing: 0.22em; text-transform: uppercase; color: #f1d9a4; text-shadow: 0 0 0.8vh #110c22, 0 0.1vh 0.3vh #110c22; pointer-events: none; animation: seek 2.4s ease-in-out infinite; }
+      #seek.here { animation: none; color: #fff3cf; }
+      @keyframes seek { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.95; } }
+      body.titled #seek, body.shot #seek { display: none; }
       #grab { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 4; padding: 1.2vh 2.6vh; border-radius: 0.6vh; background: rgba(17, 12, 34, 0.8); color: #f6ead0; box-shadow: inset 0 0 0 1px rgba(241, 217, 164, 0.55);
         font: 1.8vh 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; letter-spacing: 0.3em; text-transform: uppercase; pointer-events: none; }
       #begin { font-size: 1.9vh; letter-spacing: 0.36em; margin-right: -0.36em; animation: breathe 2.6s ease-in-out infinite; }
@@ -170,6 +175,7 @@
     <div id="aim"></div>
     <div id="spells"></div>
     <div id="grab" hidden>Click to play</div>
+    <div id="seek" hidden>Looking for a rival</div>
     <div id="hint">WASD move &middot; Shift sprint &middot; Space jump &middot; Left button casts, hold for more<br>1 to 8 or the wheel changes spell &middot; V changes the view &middot; P pauses &middot; H hides this</div>
     <script type="module" src="/src/main.js"></script>
   </body>

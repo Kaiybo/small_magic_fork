@@ -141,6 +141,19 @@ export function createPage(renderer) {
       scene.setSize(size.x, size.y);
       print.uniforms.uSize.value.copy(size);
     },
+    /**
+     * Has the card build what the world and the hand are drawn with, without the page waiting on it: resolves when
+     * all of it is built. It is asked for as it will be drawn, onto the page's own sheet, since a thing drawn there
+     * is built differently from the same thing drawn straight to the screen.
+     */
+    async compile(world, camera, hand) {
+      renderer.setRenderTarget(scene);
+      const waits = [renderer.compileAsync(world, camera)];
+      if (hand) waits.push(renderer.compileAsync(hand.scene, hand.camera));
+      renderer.setRenderTarget(null);
+      waits.push(renderer.compileAsync(stage, flat));
+      await Promise.all(waits);
+    },
     /** world, camera: what is seen. hand: { scene, camera }, drawn over it. sun: the way to the sun. */
     render(world, camera, hand, sun) {
       // where the sun is on the page, and how squarely the eye faces it

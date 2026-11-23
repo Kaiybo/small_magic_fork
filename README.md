@@ -5,14 +5,39 @@ engine: three.js
 
 # Small Magic
 
-First-person staff magic in a painted meadow. Eight spells, from a fire bolt to a tornado, a black hole and the
-stopping and winding back of time, and a hamlet whose buildings and trees really come apart. The whole world is drawn
-by code: there are no models or textures. Only the eight spell medallions on screen and the cover are painted
-pictures.
+Staff magic in a painted meadow, in two ways.
+
+- **The duel:** one wizard against one, with another player on Patch (a friend by a link, or a quick match) or
+  against a rival the game makes. Lightning, fire, a ward, a wall of stone, an explosion, frost and a dash; best of
+  three rounds.
+- **The sandbox:** alone, in first person, with eight spells, from a fire bolt to a tornado, a black hole and the
+  stopping and winding back of time, and a hamlet whose buildings and trees really come apart.
+
+The world is drawn by code: there are no models or textures in it. What is painted or recorded: the spell
+medallions and the frame of the life bar, the wizard every player is seen as, the title's music, and recordings laid
+over the sound. **The wizard and the recordings are not in this repo** (below); without the wizard a copy of it is
+the sandbox alone.
 
 ![The explosion being gathered over the keep](docs/rune-circles.jpg)
 
 ## Playing
+
+The duel:
+
+| | Keyboard and mouse | Controller |
+| --- | --- | --- |
+| Move, aim | WASD, mouse | left stick, right stick |
+| Jump, and again in the air | Space | bottom button |
+| Dash (upward with jump held) | Shift | right trigger |
+| Lightning (tap), fire (hold for more) | left button | right shoulder |
+| Ward | right button | left trigger |
+| Wall of stone | F | left of the four |
+| Explosion | Q, or press the wheel | top of the four |
+| Frost (hold) | E | left shoulder |
+| Change the view | V | press the right stick |
+| Menu (the fight goes on against another player) | P | Start |
+
+The sandbox:
 
 | | Keyboard and mouse | Controller |
 | --- | --- | --- |
@@ -22,6 +47,10 @@ pictures.
 | Sprint, jump | Shift, Space | press the left stick, bottom button |
 | Pause | P | Start |
 
+What is shown on screen follows what was last used: the keys and mouse, or the controller's own marks. Menus work
+with either. Two players need Patch (rooms are Patch's: `src/net.js`), so a match is tried there, on a version's
+test link; locally the title offers practice and the sandbox.
+
 Fire and wind are gathered while held and thrown when let go. Frost and growth pour for as long as they are held.
 The explosion is held until it goes; the singularity stays open while held; the tornado follows where you aim.
 Time: a press stops everything where it is (you walk on); held, time winds back and what was broken mends; a press
@@ -30,18 +59,27 @@ M turns the sound on and off.
 
 ## For agents: read this before changing or publishing it
 
+**Two things the published game has are not in this repo: the wizard, and recordings laid over the sound.**
+`MISSING_ASSETS.md` has both in full; in short:
+
+- **The wizard** (`public/people/`): a figure and 16 recorded moves from Mixamo, free to use in a game but not to
+  pass on as files. **Without him there is no duel:** the page opens as the sandbox and says so at the foot of its
+  first screen. To get him the person must sign in to Mixamo themselves and download 17 files; then
+  `blender -b --factory-startup -P tools/wizard.py -- mixamo/raw public/people` makes the game's file. Never commit
+  `mixamo/` or `public/people/`.
+
 **The sound has two parts, and only one of them is in this repo.**
 
 - **In the repo:** every sound is built in layers in `src/sound.js`, and each has a part made in code. Five footsteps
   on grass (`public/sfx`, CC0) are here too. So a fresh copy plays and sounds, with nothing added.
-- **Not in the repo:** the published game also plays 39 recordings from the Sonniss GDC Game Audio Bundles, which make
+- **Not in the repo:** the published game also plays 62 recordings from the Sonniss GDC Game Audio Bundles, which make
   it sound far fuller. Their licence lets a game use them but does not let anyone pass the files on, so they are left
   out, and `.gitignore` keeps them out.
 
-To get them, **ask the person first** (it downloads about 830 MB from Sonniss's official mirror), then:
+To get them, **ask the person first** (it downloads about 900 MB from Sonniss's official mirror), then:
 
 ```sh
-node tools/sounds.mjs fetch    # downloads the 39 recordings and cuts them into public/audio (needs ffmpeg)
+node tools/sounds.mjs fetch    # downloads the 62 recordings and cuts them into public/audio (needs ffmpeg)
 node tools/sounds.mjs check    # lists every sound file as ok or MISSING; exits 0 when all are there
 npm run build
 ```
@@ -55,7 +93,7 @@ name with what it is for, and how to swap in your own. Open the game with `?bare
 ```sh
 npm install
 npm run build      # writes dist/, with the licence files and the list of recordings that are there
-npm run serve      # serves dist/ at http://127.0.0.1:5495/
+npm run serve      # serves dist/ at http://127.0.0.1:5550/
 ```
 
 Node 20 or later. `dist/` is what is published: `index.html` at its top, every path relative, nothing from other hosts.
@@ -64,7 +102,10 @@ Node 20 or later. `dist/` is what is published: `index.html` at its top, every p
 
 | Where | What |
 | --- | --- |
-| `src/main.js` | the page: loading, the one clock, pause, what is drawn each frame |
+| `src/main.js` | the page: loading, the title and its menus, the one clock, pause, what is drawn each frame |
+| `src/duel.js`, `src/duel-hud.js`, `src/net.js` | the duel: its rules, both wizards and the rival's mind; what is shown of it; another player over Patch's rooms |
+| `src/wizard.js`, `src/wall.js`, `src/stroke.js` | the figure and how his moves are mixed; the wall of stone; lightning |
+| `src/menu.js`, `src/pads.js`, `src/music.js` | the menus, a controller's marks, the title's music |
 | `src/meadow/world.js`, `src/structures.js` | the meadow, its trees, and the hamlet built piece by piece |
 | `src/spells.js` | casting; `blast.js`, `hole.js`, `twister.js` are the explosion, the singularity and the tornado |
 | `src/time.js` | the spell of time: what is written down as the world runs, and how it is put back |
@@ -73,7 +114,8 @@ Node 20 or later. `dist/` is what is published: `index.html` at its top, every p
 | `src/sound.js` | all sound: spells, fire, footsteps, the place, and how it answers what is done to it |
 | `src/staff.js`, `src/sigil.js`, `src/page.js`, `src/hud.js` | the staff, the rune circles, the finishing pass over the picture, and the spell bar |
 
-Address flags, for looking at one thing: `?bare` (no recordings), `?nosound`, `?noruin` (nothing to break),
+Address flags, for looking at one thing: `?sandbox`, `?bot=0..1` (the rival's skill), `?asleep` (he stands still),
+`?rules=<name>` (`SETS` in `src/duel.js`), `?first` (first person), `?bare` (no recordings), `?nosound`, `?noruin` (nothing to break),
 `?shot` (nothing drawn over the picture), `?capture` (no clock: `window.lab.step(dt, n)` advances it).
 
 ## Tools
@@ -89,6 +131,9 @@ All run the built page in a headless, muted browser that never takes the mouse (
 | `tools/scene.mjs` | plays a list of casts and writes down every change of state (what fell, what broke): for checking a sequence, above all time wound back and let go. Needs `npm run serve` |
 | `tools/firebench.mjs` | keeps one patch alight and takes stills from 45 m to inside it: where fire is judged. Needs `npm run serve` |
 | `tools/sounds.mjs` | the recordings: `fetch`, `check`, `cut`, `list` |
+| `tools/wizard.py`, `tools/portrait.mjs` | make the wizard's file from Mixamo's (Blender), and take his portrait |
+| `tools/duel-check.mjs`, `rules-check.mjs`, `wall-check.mjs`, `move-check.mjs`, `pad-check.mjs` | play the duel by its rules, headless, and say what happened. Need `npm run serve` |
+| `tools/rig.mjs`, `tools/duel-net-check.mjs` | two players on one PC, and a check of a whole match between them. Only for those with a checkout of Patch's own game host (`PATCH_REPO`) |
 
 ## Licence
 
