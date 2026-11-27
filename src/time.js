@@ -24,7 +24,7 @@ export function createTime({ air, world, fx, fire, ruin, blast, hole, twister, s
 
   // --- what is written down ---
   // (`wt` is the world's own time, in seconds: each entry is stamped with it, and winding back runs it down)
-  let log = [], bytes = 0, acc = 0, since = 0, wt = 0;
+  let log = [], bytes = 0, acc = 0, since = 0, wt = 0, forgetting = 0;
   const lastPos = M ? M.pos.slice() : null, lastRot = M ? M.rot.slice() : null;
   const sig = (o) => `${o.state}|${o.O.map((v) => v.toFixed(3))}|${o.Q.map((v) => v.toFixed(4))}|${o.strip.toFixed(3)}|${o.burnt.toFixed(2)}|${o.frost.toFixed(2)}|${o.burning.toFixed(2)}`;
   let lastTrees = M ? M.trees() : [], lastSigs = lastTrees.map(sig);
@@ -90,6 +90,8 @@ export function createTime({ air, world, fx, fire, ruin, blast, hole, twister, s
         e.cells = c; e.size += n * 36; any = true;
       }
     }
+    // (while it is forgetting, what has changed is taken as how things are, and not written down)
+    if (forgetting > 0) { forgetting -= dt; since = CELLS_EVERY; return; }
     if (!any) return;
     log.push(e); bytes += e.size;
     while (bytes > MOST && log.length > 1) bytes -= log.shift().size;
@@ -325,6 +327,9 @@ export function createTime({ air, world, fx, fire, ruin, blast, hole, twister, s
       }
     },
     /** Another spell is taken in hand: time is let go. */
+    /** What has been written down is thrown away, and nothing is written for a moment: the world has been put back
+     *  as it first was, and there is nothing before that to go back to. */
+    forget(secs = 2.5) { pressed = false; if (phase !== 'idle') letGo(); log = []; bytes = 0; forgetting = secs; since = CELLS_EVERY; },
     end() { pressed = false; if (phase !== 'idle') { letGo(); cues.push('go'); } },
 
     /** Before the world is drawn: if time is being wound back, the world is put back by so much. */

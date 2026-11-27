@@ -288,6 +288,11 @@ export class Structure {
     // by now they have forgotten, and to keep them again would be to keep nothing.)
     const list = only ? [...only] : null;
     void this.world.solver.readJoints().then((d: Float32Array) => {
+      if (!this.first) {
+        // (the first time, the structure newly raised: each weld's record is kept by the weld as well, for `renew`)
+        this.first = new Float32Array(this.welds.length * JOINT_FLOATS);
+        this.joints.forEach((j, i) => { if (j && j.slot >= 0 && (j.slot + 1) * JOINT_FLOATS <= d.length) this.first!.set(d.subarray(j.slot * JOINT_FLOATS, (j.slot + 1) * JOINT_FLOATS), i * JOINT_FLOATS); });
+      }
       if (!this.kept || !list) { this.kept = Float32Array.from(d); return; }
       if (this.kept.length < d.length) { const grown = new Float32Array(d.length); grown.set(this.kept); this.kept = grown; }
       for (const i of list) { const j = this.joints[i]; if (!j) continue; const o = j.slot * JOINT_FLOATS; if (o + JOINT_FLOATS <= d.length) this.kept.set(d.subarray(o, o + JOINT_FLOATS), o); }
@@ -308,6 +313,36 @@ export class Structure {
     return n;
   }
   private kept: Float32Array | null = null;
+  private first: Float32Array | null = null;
+
+  /** Every weld that has broken is made again (its pieces must be back where they were built). `renew` then makes them all as they first were. */
+  remakeAll(): number {
+    let n = 0;
+    this.welds.forEach((_, i) => { if (!this.joints[i] && this.reweld(i)) n++; });
+    this.order.length = 0;
+    return n;
+  }
+
+  /**
+   * Every weld is made as it was when the structure was first raised: what it carried then, unbent, as strong as it
+   * was. For pieces put back where they were built and held fast. False while it cannot be done yet (a weld made
+   * again has no place in the solver until the next step): call it again after a step.
+   */
+  renew(): boolean {
+    if (!this.first || !this.kept) return false;
+    let top = 0;
+    for (const j of this.joints) { if (!j) continue; if (j.slot < 0) return false; top = Math.max(top, (j.slot + 1) * JOINT_FLOATS); }
+    this.rearm();
+    if (this.kept.length < top) { const grown = new Float32Array(top); grown.set(this.kept); this.kept = grown; }
+    const buffer = (this.world.solver as unknown as { jointBuffer: GPUBuffer }).jointBuffer;
+    this.joints.forEach((j, i) => {
+      if (!j) return;
+      const o = j.slot * JOINT_FLOATS;
+      this.kept!.set(this.first!.subarray(i * JOINT_FLOATS, (i + 1) * JOINT_FLOATS), o);
+      this.world.device.queue.writeBuffer(buffer, o * 4, this.first!, i * JOINT_FLOATS, JOINT_FLOATS);
+    });
+    return true;
+  }
 
   /** A weld that holds is taken out and made afresh: what it remembers of having bent is forgotten (its pieces have been put back as they were before it did). */
   remake(i: number): boolean {

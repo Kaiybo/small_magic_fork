@@ -79,20 +79,25 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   const ids = [], terraces = [];
   s.pieces.forEach((p, i) => { if (!p.fixed || p.role === 'tree') ids.push(i); else if (p.role === 'paving' || p.role === 'footing') terraces.push(i); });
   const material = shadowed(air, {
-    key: 'piece',
-    vertexPars: 'attribute float aLook; attribute vec3 aTint; varying vec3 vLocal; flat varying vec3 vHalf; varying vec3 vNw; flat varying vec3 vNl; varying vec3 vWorld; flat varying vec3 vSeed; flat varying vec3 vTint; flat varying vec2 vLook;',
+    key: 'piece', side: THREE.DoubleSide,
+    vertexPars: 'attribute float aLook; attribute vec3 aTint; attribute vec4 aCut; attribute vec4 aClip; flat varying vec4 vClip; flat varying vec3 vClipN; flat varying vec4 vCut; varying vec3 vLocal; flat varying vec3 vHalf; varying vec3 vNw; flat varying vec3 vNl; varying vec3 vWorld; flat varying vec3 vSeed; flat varying vec3 vTint; flat varying vec2 vLook;',
     vertex: /* glsl */ `#include <begin_vertex>
   vec3 pScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-  vLocal = position * pScale; vHalf = pScale * 0.5; vNl = normal; vTint = aTint;
+  vLocal = position * pScale; vHalf = pScale * 0.5; vNl = normal; vTint = aTint; vCut = aCut; vClip = aClip; vClipN = mat3(modelMatrix) * mat3(instanceMatrix) * (-aClip.xyz / pScale);
   vNw = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * (normal / pScale));
   vWorld = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
   // (which way is down a slab of roof: its tiles overlap that way)
   vec3 pSlope = mat3(modelMatrix) * mat3(instanceMatrix) * (aLook > 7.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0));
   vLook = vec2(aLook, pSlope.y < 0.0 ? 1.0 : -1.0);
   float pId = float(gl_InstanceID) + aLook * 31.0; vSeed = fract(sin(vec3(pId * 12.9898, pId * 78.233, pId * 37.719)) * 43758.5453);`,
-    fragmentPars: 'varying vec3 vLocal; flat varying vec3 vHalf; varying vec3 vNw; flat varying vec3 vNl; varying vec3 vWorld; flat varying vec3 vSeed; flat varying vec3 vTint; flat varying vec2 vLook;\nfloat pHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+    fragmentPars: 'flat varying vec4 vClip; flat varying vec3 vClipN; flat varying vec4 vCut; varying vec3 vLocal; flat varying vec3 vHalf; varying vec3 vNw; flat varying vec3 vNl; varying vec3 vWorld; flat varying vec3 vSeed; flat varying vec3 vTint; flat varying vec2 vLook;\nfloat pHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
     fragment: /* glsl */ `
-  vec3 pN = normalize(vNw), nl = abs(vNl);
+  // (a piece the Cleave passed through is drawn only on its own side of the cut, and the cut is closed: what is seen
+  // of its far faces through the opening is drawn as the flat face of the cut. For a box that is exactly the face.)
+  bool pClipped = dot(vClip.xyz, vClip.xyz) > 0.5;
+  if (pClipped ? dot(vClip.xyz, vLocal) < vClip.w : !gl_FrontFacing) discard;
+  bool pCap = pClipped && !gl_FrontFacing;
+  vec3 pN = pCap ? normalize(vClipN) : normalize(vNw), nl = abs(vNl);
   // the two ways across the face that is seen, in the piece's own measure (m); how near its edge; its long way, and the way across that
   vec2 uv = nl.x > 0.5 ? vLocal.yz : nl.y > 0.5 ? vLocal.xz : vLocal.xy;
   vec3 pE = vHalf - abs(vLocal);
@@ -169,23 +174,35 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     pAlb *= 0.9 + 0.12 * sin(uv.x * 7.0 + vSeed.x * 6.0 + sin(uv.y * 3.0) * 1.2);
     grey = 0.0;
   }
+  // (the face of a cut: the stuff of the piece, fresh, with none of its outside's weather or pattern)
+  if (pCap) { pAlb = vTint * (look > 0.5 && look < 1.5 || look > 3.5 && look < 4.5 ? 1.3 : 1.1) * (0.93 + 0.12 * aNoise(vWorld.xz * 3.0 + vWorld.y * 2.0)); glow = 0.0; }
   float pL = smoothstep(-0.05, 0.5, dot(pN, uSun)) * outgoingLight.g;
   // (in shade stone is grey with a little of the sky in it; wood and tile keep more of the sky's blue; all take some warmth up from the grass)
   vec3 pSky = mix(uSkyCol, vec3(dot(uSkyCol, vec3(0.3333))), 0.6 * grey);
   vec3 pC = pAlb * (uSunCol * pL + pSky * (0.7 + 0.5 * (pN.y * 0.5 + 0.5)) + vec3(0.07, 0.09, 0.03) * (1.0 - pN.y) * 0.8);
   pC += pAlb * lamps(vWorld) * (0.4 + 0.6 * max(dot(pN, normalize(uLamp[0].xyz - vWorld)), 0.0));
   pC += vec3(1.9, 1.05, 0.42) * glow;
+  // (the line of light where the cut was: it stands only while what was cut hangs over it, and is gone before that comes down through it)
+  pC += cutSeam(vWorld);
+  // (a face the Cleave cut glows hot, and cools: it goes with the piece, wherever it is thrown)
+  if (dot(vCut.xyz, vCut.xyz) > 0.5) { float cf = (pCap ? 1.0 : pClipped ? 0.0 : smoothstep(0.5, 0.92, dot(vNl, vCut.xyz))) * exp(-max(uNow - vCut.w, 0.0) / 1.4); pC += mix(vec3(2.6, 0.75, 0.12), vec3(3.4, 2.4, 0.9), pCap ? 0.8 : smoothstep(0.0, 0.035, pEdge)) * cf; }
   gl_FragColor = vec4(air(pC, vWorld), 1.0);`,
   });
-  const dress = (mesh, list) => {
-    const look = new Float32Array(list.length), tint = new Float32Array(list.length * 3), c = new THREE.Color();
+  const dress = (mesh, list, spare = 0) => {
+    const n = list.length + spare, look = new Float32Array(n), tint = new Float32Array(n * 3), c = new THREE.Color();
     list.forEach((i, k) => { const [l, hex] = lookOf(s.pieces[i]); look[k] = l; c.set(hex); const v = 0.92 + 0.16 * (s.pieces[i].shade || 0.5); tint.set([c.r * v, c.g * v, c.b * v], k * 3); });
     mesh.geometry.setAttribute('aLook', new THREE.InstancedBufferAttribute(look, 1)); mesh.geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 3));
+    mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+    mesh.geometry.setAttribute('aClip', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
     scene.add(mesh);
     return mesh;
   };
-  const mesh = dress(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, ids.length), ids);
+  // (a piece the Cleave passes through is shown as two: itself, on the side its middle is on, and its other half,
+  // which is only drawn (HALVES of them at most, after the pieces), and goes wherever a piece on that side goes)
+  const HALVES = 1600, halves = [];
+  const mesh = dress(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, ids.length + HALVES), ids, HALVES);
+  mesh.count = ids.length;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const base = new THREE.Matrix4().makeRotationX(-Math.PI / 2), m = new THREE.Matrix4();
   const P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), inv = new THREE.Quaternion(), loc = new THREE.Vector3(), dl = new THREE.Vector3();
@@ -226,6 +243,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       if (g.state === 'stand') PT.data[(PW + p.id) * 4 + 3] = 0;
       else if (p.log) put(p, [pos[p.k * 3], pos[p.k * 3 + 1], pos[p.k * 3 + 2]], [rot[p.k * 4], rot[p.k * 4 + 1], rot[p.k * 4 + 2], rot[p.k * 4 + 3]], 1);
       else if (g.state === 'logs') PT.data.set([0, -999, 0, 1], (PW + p.id) * 4);
+      else if (g.stump?.has(p.id)) PT.data[(PW + p.id) * 4 + 3] = 0;
       else put(p, poseOf(g, p.rest), qmul(g.Q, p.rot0), g.flag);
       PT.data[p.id * 4 + 3] = g.strip;
     }
@@ -246,8 +264,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     for (let q = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); q > 0; q--) { const c = t.clumps[Math.floor(Math.random() * t.clumps.length)]; fx.spawn({ kind: 4, x: c[0] + fx.rnd(c[3]), y: c[1] + fx.rnd(c[3] * 0.6), z: c[2] + fx.rnd(c[3]), vx: vx + fx.rnd(scatter), vy: vy + fx.rnd(scatter * 0.6), vz: vz + fx.rnd(scatter), life: 2.2 + 1.6 * Math.random(), size: [0.13, 0.13], colour: leafOf(t), grav: -2.6, drag: 0.8, rot: Math.random() * 6.283, spin: fx.rnd(8) }); }
   };
   /** Its trunk in the physics is set aside (while the tree is moving), or put where the tree lies. */
-  const park = (g) => { for (const p of g.parts) if (p.k >= 0 && !p.log) s.bodies[ids[p.k]]?.set({ position: [p.rest[0] + 700 + 90 * g.n, p.rest[1] + 700, p.rest[2] - 400] }); };
-  const lay = (g) => { for (const p of g.parts) if (p.k >= 0 && !p.log) s.bodies[ids[p.k]]?.set({ position: poseOf(g, p.rest), rotation: qmul(g.Q, p.rot0) }); };
+  const park = (g) => { for (const p of g.parts) if (p.k >= 0 && !p.log && !g.stump?.has(p.id)) s.bodies[ids[p.k]]?.set({ position: [p.rest[0] + 700 + 90 * g.n, p.rest[1] + 700, p.rest[2] - 400] }); };
+  const lay = (g) => { for (const p of g.parts) if (p.k >= 0 && !p.log && !g.stump?.has(p.id)) s.bodies[ids[p.k]]?.set({ position: poseOf(g, p.rest), rotation: qmul(g.Q, p.rot0) }); };
   /** It leaves the ground for the first time: the earth is torn where it stood. */
   const uproot = (g) => {
     const t = g.tree;
@@ -257,6 +275,24 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     if (!fx) return;
     for (let q = 0; q < 22; q++) { const a = Math.random() * 6.283, sp = 1 + 3 * Math.random(); fx.spawn({ kind: 2, x: g.x0 + Math.cos(a) * 0.7, y: g.y0 + 0.5, z: g.z0 + Math.sin(a) * 0.7, vx: Math.cos(a) * sp, vy: 1 + 2 * Math.random(), vz: Math.sin(a) * sp, life: 1.3 + Math.random(), size: [0.5, 2.2], colour: [0.42, 0.33, 0.25], alpha: 0.4, drag: 1 }); }
     for (let q = 0; q < 26; q++) { const a = Math.random() * 6.283, sp = 1.5 + 5 * Math.random(); fx.spawn({ kind: 4, x: g.x0, y: g.y0 + 0.4, z: g.z0, vx: Math.cos(a) * sp, vy: 2.5 + 5 * Math.random(), vz: Math.sin(a) * sp, life: 1.1 + Math.random(), size: [0.08, 0.12], colour: [0.3, 0.22, 0.15], grav: -9, drag: 0.5, rot: Math.random() * 6.283, spin: fx.rnd(10) }); }
+  };
+  /** A tree is cut through at c (the physics' measures): what is on the side of its top slides off along the cut and goes over; the rest stands where it grew. */
+  const cutTree = (g, c, tipSide, side, slide, eye) => {
+    wake();
+    g.stump = new Set(g.parts.filter((p) => (side(p.rest) > 0) !== tipSide).map((p) => p.id));
+    const tip = poseOf(g, add3(g.pivot, [0, 0, g.H]));
+    // (it goes over the way it slid, or else away from the eye)
+    let dx = slide[0], dy = slide[1];
+    if (Math.hypot(dx, dy) < 0.25) { dx = c[0] - eye[0]; dy = c[1] - eye[1]; }
+    const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    g.pivot = [...c]; g.O = [...c]; g.Q = [0, 0, 0, 1];
+    g.L = Math.max(0.5, Math.hypot(tip[0] - c[0], tip[1] - c[1], tip[2] - c[2]));
+    const top = meadow.ground(c[0] + dx * g.L, -(c[1] + dy * g.L)) + 0.3;
+    g.state = 'fall'; g.flag = 2;
+    g.move = { ax: [-dy, dx, 0], dx, dy, t: 0, dur: 1.5 + g.H * 0.05, max: Math.acos(Math.max(-0.6, Math.min(0.6, (top - c[2]) / g.L))), lift: 0, hit: false, slide: [slide[0] * 0.8, slide[1] * 0.8, slide[2] * 0.8], hop: 1.6 + 0.8 * Math.random() };
+    park(g);
+    shed(g, 40, 0, 1, 0, 2);
+    if (fx) for (let q = 0; q < 24; q++) fx.spawn({ kind: 4, x: c[0], y: c[2], z: -c[1], vx: fx.rnd(2.5), vy: 1 + 3 * Math.random(), vz: fx.rnd(2.5), life: 1 + Math.random(), size: [0.04, 0.09], colour: [0.85, 0.7, 0.45], grav: -6, drag: 0.6 });
   };
   /** A tree that stands begins to fall, away along (dx, dy). */
   const fall = (g, dx, dy) => {
@@ -295,7 +331,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     }
     for (const p of g.parts) {
       if (p.k < 0) continue;
-      const body = s.bodies[ids[p.k]], at = poseOf(g, p.rest), q = qmul(g.Q, p.rot0);
+      const kept = g.stump?.has(p.id), body = s.bodies[ids[p.k]], at = kept ? [...p.rest] : poseOf(g, p.rest), q = kept ? [...p.rot0] : qmul(g.Q, p.rot0);
       p.log = true; logK[p.k] = 1; s.pieces[ids[p.k]].fixed = false;
       pos.set(at, p.k * 3); rot.set(q, p.k * 4);
       if (!body) continue;
@@ -313,6 +349,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         o.t += dt;
         const u = o.t / o.dur, after = o.t - o.dur, ang = u < 1 ? o.max * u ** 2.4 : o.max - 0.05 * Math.exp(-5 * after) * Math.abs(Math.sin(10 * after));
         g.Q = spinOf(o.ax, ang); g.O = add3(g.pivot, [0, 0, o.lift * Math.min(1, u * 1.5)]);
+        // (cut through: first its top slides along the cut, then it goes over)
+        if (o.slide) { const f = Math.min(1, (o.t / 0.7) ** 0.8), hu = Math.min(1, o.t / 1.1), hop = (o.hop ?? 0) * 4 * hu * (1 - hu); g.O = add3(g.O, [o.slide[0] * f, o.slide[1] * f, o.slide[2] * f + hop]); }
         // (as it goes over the air takes leaves off it; when it strikes, a great many, and dust along its whole length)
         if (u < 1) shed(g, 26 * dt * u, -o.dx * 2, 1, o.dy * 2, 1.5);
         else if (!o.hit) {
@@ -330,7 +368,9 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   };
   const middle = (g) => poseOf(g, add3(g.pivot, [0, 0, g.H * 0.45]));
 
-  let replay = false, mendIn = 0, easing = 0;
+  let replay = false, mendIn = 0, easing = 0, renewing = false;
+  // What the Cleave has lifted off its cut and holds in the air (see `cleave` and `hang`).
+  const hung = [], SNAP = 0.2, HANG = 1.0;
   // How many pieces may be in something's grip at once. With a castle and a village in reach a singularity took
   // 2,600 and gave them all back in one frame, packed together: the physics took 33 ms a frame over that, and 200 at
   // worst. With the hamlet alone it was about a thousand, and 11 ms. So it takes the nearest thousand and no more,
@@ -371,7 +411,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     big = comps.filter((C) => C.ks.length >= 6);
   };
   const letGo = (C) => {
-    if (!C || C.live) return;
+    if (!C || C.live || renewing) return;
     C.live = true;
     const welds = new Set();
     for (const k of C.ks) { if (!cap[k]) s.bodies[ids[k]]?.setFixed(false); for (const i of s.weldsOf[ids[k]]) welds.add(i); }
@@ -389,7 +429,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   const rouse = (x, y, z, r, list = comps) => { for (const C of list) if (!C.live && x + r > C.lo[0] && x - r < C.hi[0] && y + r > C.lo[1] && y - r < C.hi[1] && (z === null || (z + r > C.lo[2] && z - r < C.hi[2]))) letGo(C); };
   const rouseAll = () => { for (const C of comps) letGo(C); };
 
-  const seenP = new Float32Array(ids.length * 3).fill(1e9), seenQ = new Float32Array(ids.length * 4);
+  const seenP = new Float32Array(ids.length * 3).fill(1e9), seenQ = new Float32Array(ids.length * 4), hq = new THREE.Quaternion();
+  let halvesNew = false;
   function draw() {
     let lo = Infinity, hi = -1;
     stir = 0;
@@ -409,9 +450,24 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       if (moved > stir) stir = moved;
       if (moved > 0.05 && moved < 5 && compOf[k] >= 0 && comps[compOf[k]]?.live) rouse(pos[p3], pos[p3 + 1], pos[p3 + 2], 1.4, big);
     }
-    if (hi >= lo) { const im = mesh.instanceMatrix; im.clearUpdateRanges?.(); im.addUpdateRange?.(lo * 16, (hi - lo + 1) * 16); im.needsUpdate = true; }
+    const im = mesh.instanceMatrix, moved = hi >= lo;
+    if (moved) { im.clearUpdateRanges?.(); im.addUpdateRange?.(lo * 16, (hi - lo + 1) * 16); im.needsUpdate = true; }
+    // (the other halves: each where the piece it goes with has carried it)
+    if (halves.length && (moved || halvesNew)) {
+      for (let i = 0; i < halves.length; i++) {
+        const h = halves[i], sz = s.pieces[ids[h.src]].size;
+        if (h.host < 0) { P.set(h.rp[0], h.rp[1], h.rp[2]); Q.set(h.rq[0], h.rq[1], h.rq[2], h.rq[3]); }
+        else { const a = h.host * 3, b = h.host * 4; hq.set(rot[b], rot[b + 1], rot[b + 2], rot[b + 3]); P.set(h.rp[0], h.rp[1], h.rp[2]).applyQuaternion(hq); P.x += pos[a]; P.y += pos[a + 1]; P.z += pos[a + 2]; Q.set(h.rq[0], h.rq[1], h.rq[2], h.rq[3]).premultiply(hq); }
+        mesh.setMatrixAt(ids.length + i, m.compose(P, Q, S.set(sz[0], sz[1], sz[2])).premultiply(base));
+      }
+      if (!moved) im.clearUpdateRanges?.();
+      im.addUpdateRange?.(ids.length * 16, halves.length * 16); im.needsUpdate = true; halvesNew = false;
+    }
   }
   draw();
+  // (as they stand now, newly raised: kept, so that all of it can be put back)
+  const pos0 = pos.slice(), rot0 = rot.slice();
+  let trees0 = null;
   // (they are raised and standing: all are held fast from the first, until something reaches them)
   holdAll(); asleep = true;
 
@@ -434,14 +490,71 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         cap[o.k] = null;
       }
       if (dt > 0 && !(asleep && mendIn <= 0 && easing <= 0)) world.update(dt);
+      if (renewing && dt > 0 && s.renew()) renewing = false;
       // (welds made again by the spell of time are unbreakable for a moment, then as strong as they were)
       if (dt > 0 && mendIn > 0 && (mendIn -= dt) <= 0 && s.rearm(350) > 0) mendIn = 1e-6;
       draw(); grow(dt);
-      if (dt > 0) { if (stir > 1.5e-3 || cap.some(Boolean)) wake(); else if ((quiet += dt) > 2.5 && !asleep && mendIn <= 0 && easing <= 0 && !outgoing.length) { asleep = true; holdAll(); } }
+      if (dt > 0) { if (stir > 1.5e-3 || cap.some(Boolean)) wake(); else if ((quiet += dt) > 2.5 && !asleep && !renewing && !hung.length && mendIn <= 0 && easing <= 0 && !outgoing.length) { asleep = true; holdAll(); } }
     },
     /** Whether the physics is resting (nothing has moved for a while), and how far the piece that moved most went last frame. */
     get asleep() { return asleep; },
+    /**
+     * What the Cleave lifted is carried up off its cut (fast: it is there in a fifth of a second, by the clock on the
+     * wall, not the world's slowed one), held, and after a second let go, turning over as it falls.
+     */
+    hang(realDt) {
+      if (!hung.length) return 0;
+      wake();
+      for (let h = hung.length - 1; h >= 0; h--) {
+        const H = hung[h];
+        H.t += realDt;
+        const u = Math.min(1, H.t / SNAP), e = 1 - (1 - u) ** 3, done = H.t >= HANG;
+        if (!H.put || done) {
+          for (let i = 0; i < H.ks.length; i++) {
+            const k = H.ks[i], body = s.bodies[ids[k]];
+            if (!body || cap[k]) continue;
+            const p = [H.from[i][0] + H.D[0] * e, H.from[i][1] + H.D[1] * e, H.from[i][2] + H.D[2] * e];
+            if (done) { body.setFixed(false); body.set({ position: p, rotation: H.q[i], velocity: H.v[i], angularVelocity: H.spin }); }
+            else body.set({ position: p, rotation: H.q[i], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+          }
+          if (u >= 1) H.put = true;
+        }
+        if (done) hung.splice(h, 1);
+      }
+      return hung.length;
+    },
+    /** For looking into it: everything is let go at once, to stand by its welds alone. */
+    rouseAll() { wake(); rouseAll(); },
     get stir() { return stir; },
+    /**
+     * All of it as it was raised: every piece where it stood and held fast, whatever a spell had hold of let out of
+     * it, every weld whole and carrying what it first carried, every tree standing. (Nothing is worked out from how
+     * things came to be as they are: it is all simply put back.)
+     */
+    reset() {
+      wake();
+      outgoing.length = 0; holeAt = null; holeFar = Infinity; hung.length = 0;
+      easing = 0; mendIn = 0; world.gravity = [0, 0, -GRAVITY];
+      for (const g of groves) api.memory.setTree(g.n, trees0[g.n], true);
+      pos.set(pos0); rot.set(rot0);
+      for (let k = 0; k < ids.length; k++) {
+        cap[k] = null;
+        const body = s.bodies[ids[k]];
+        if (!body || partOfK[k]) continue;
+        body.set({ position: [pos0[k * 3], pos0[k * 3 + 1], pos0[k * 3 + 2]], rotation: [rot0[k * 4], rot0[k * 4 + 1], rot0[k * 4 + 2], rot0[k * 4 + 3]], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+        body.setFixed(true);
+      }
+      const mended = s.remakeAll();
+      sortOut();
+      for (const C of comps) C.live = false;
+      // (the welds are given what they first carried once the physics has taken a step: until then nothing is let go)
+      renewing = true;
+      const cutAttr = mesh.geometry.attributes.aCut; cutAttr.array.fill(0); cutAttr.needsUpdate = true;
+      const clipAttr = mesh.geometry.attributes.aClip; clipAttr.array.fill(0); clipAttr.needsUpdate = true;
+      halves.length = 0; mesh.count = ids.length;
+      seenP.fill(1e9);
+      return { mended };
+    },
     /** For the spell of time: where every piece is drawn (written to while time is gone back over), what has broken, and each tree as it is. */
     memory: {
       pos, rot, breaks, count: ids.length,
@@ -462,11 +575,13 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       what: (k) => { const p = s.pieces[ids[k]]; return `${p.role}/${p.mat}${p.manual ? '/manual' : ''} welds ${s.weldsOf[ids[k]].length} held ${s.weldsOf[ids[k]].filter((i) => s.joints[i]).length}`; },
       get replay() { return replay; },
       set replay(v) { replay = v; },
-      trees() { return groves.map((g) => ({ state: g.state, flag: g.flag, O: [...g.O], Q: [...g.Q], strip: g.strip, stripTo: g.stripTo, move: g.move ? JSON.parse(JSON.stringify(g.move)) : null, burnt: g.tree.burnt, frost: g.tree.frost, burning: g.tree.burning })); },
+      trees() { return groves.map((g) => ({ state: g.state, flag: g.flag, O: [...g.O], Q: [...g.Q], strip: g.strip, stripTo: g.stripTo, move: g.move ? JSON.parse(JSON.stringify(g.move)) : null, pivot: [...g.pivot], L: g.L, stump: g.stump ? [...g.stump] : null, burnt: g.tree.burnt, frost: g.tree.frost, burning: g.tree.burning })); },
       /** A tree is put back as it was. `live`: time is let go again there, so its trunk in the physics is put back too. */
       setTree(n, o, live) {
         const g = groves[n], t = g.tree, logs = o.state === 'logs';
         g.state = o.state; g.flag = o.flag; g.O = [...o.O]; g.Q = [...o.Q]; g.strip = o.strip; g.stripTo = o.stripTo; g.move = o.move ? JSON.parse(JSON.stringify(o.move)) : null;
+        // (a tree the Cleave cut: where it was cut, and what of it stood)
+        if (o.pivot) { g.pivot = [...o.pivot]; g.L = o.L; g.stump = o.stump ? new Set(o.stump) : null; }
         for (const p of g.parts) if (p.k >= 0) { p.log = logs; logK[p.k] = logs ? 1 : 0; s.pieces[ids[p.k]].fixed = !logs; }
         t.burnt = o.burnt; t.frost = o.frost; t.burning = o.burning;
         if (logs) { t.clumps.length = 0; t.gone = true; }
@@ -735,6 +850,153 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     /** For looking into it: how many blocks are held in an orbit. */
     get held() { return cap.filter(Boolean).length; },
     /** What it held is let go, thrown out from c at about `speed`, mostly level; and what lies loose near c is thrown too. */
+    /**
+     * The Cleave: everything the sheet crosses comes apart along it. The sheet passes through `eye` (the meadow's
+     * measures) with normal `n` (facing up), and only so much of it is the cut: what lies between the directions e1 and
+     * e1 turned by theta about n, within `reach`. Every weld it crosses there is cut, what stands above it is set
+     * sliding along it (`slide`), what is below is barely moved, and a tree whose trunk it crosses loses all of it above
+     * the cut, which slides off and goes over. Says how much it cut.
+     */
+    cleave({ eye, n, e1, e2, theta, reach, slide }) {
+      wake();
+      const E = toPhys(eye), N = toPhys(n), A = toPhys(e1), B = toPhys(e2), SL = toPhys(slide);
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], d0 = dot(N, E);
+      const side = (p) => dot(N, p) - d0;
+      const inW = (p) => {
+        const v = [p[0] - E[0], p[1] - E[1], p[2] - E[2]];
+        if (Math.hypot(v[0], v[1], v[2]) > reach) return false;
+        const a = Math.atan2(dot(v, B), dot(v, A));
+        return a > -0.035 && a < theta + 0.035;
+      };
+      const at = (id) => { const k = kOf.get(id); return k !== undefined ? [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]] : s.position(id); };
+      // (what the sheet passes through is let go: a building held at rest is let go whole; and each that it crosses is kept, to be moved)
+      const crossed = new Set();
+      for (let c = 0; c < comps.length; c++) {
+        const C = comps[c];
+        let lo = Infinity, hi = -Infinity, near = false;
+        for (let q = 0; q < 8; q++) { const p = [q & 1 ? C.hi[0] : C.lo[0], q & 2 ? C.hi[1] : C.lo[1], q & 4 ? C.hi[2] : C.lo[2]], sd = side(p); lo = Math.min(lo, sd); hi = Math.max(hi, sd); near ||= inW(p); }
+        if (lo < 0 && hi > 0 && (near || inW([(C.lo[0] + C.hi[0]) / 2, (C.lo[1] + C.hi[1]) / 2, (C.lo[2] + C.hi[2]) / 2]))) { letGo(C); crossed.add(c); }
+      }
+      let welds = 0, pieces = 0, trees = 0;
+      s.welds.forEach((w, i) => {
+        if (!s.joints[i]) return;
+        const ka = kOf.get(w.a), kb = kOf.get(w.b);
+        if ((ka !== undefined && partOfK[ka] && !logK[ka]) || (kb !== undefined && partOfK[kb] && !logK[kb])) return;
+        const pa = at(w.a), pb = at(w.b), sa = side(pa), sb = side(pb);
+        if (sa > 0 === sb > 0 || Math.abs(sa) > 3 || Math.abs(sb) > 3) return;
+        if (!inW([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2])) return;
+        if (s.cut(i)) welds++;
+      });
+      // (how near the cut a piece is torn out of it: half its own thickness across the cut, and a little)
+      const seamOf = (k) => { const sz = s.pieces[ids[k]].size; return Math.min(Math.max(sz[0], sz[1], sz[2]) * 0.5, 0.45) + 0.12; };
+      // How far a piece reaches toward the cut from its middle (it is a box, turned as it is), and the cut's way in the piece's own frame.
+      const cutAttr = mesh.geometry.attributes.aCut, clipAttr = mesh.geometry.attributes.aClip, nowT = air.uniforms.uNow.value, lv = new THREE.Vector3();
+      const reachOf = (k) => { const sz = s.pieces[ids[k]].size; local(k, lv.set(N[0], N[1], N[2]), lv); return (Math.abs(lv.x) * sz[0] + Math.abs(lv.y) * sz[1] + Math.abs(lv.z) * sz[2]) * 0.5; };
+      // A piece whose own face lies on the cut (the cut ran between two courses): that face glows, and the glow goes with the piece.
+      for (let k = 0; k < ids.length; k++) {
+        if (partOfK[k] && !logK[k]) continue;
+        const p = [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], sd = side(p);
+        if (Math.abs(sd) > 1.6 || !inW(p) || clipAttr.getX(k) ** 2 + clipAttr.getY(k) ** 2 + clipAttr.getZ(k) ** 2 > 0.5) continue;
+        const gap = Math.abs(sd) - reachOf(k);
+        if (gap < 0 || gap > 0.07) continue;
+        local(k, lv.set(-N[0] * Math.sign(sd), -N[1] * Math.sign(sd), -N[2] * Math.sign(sd)), lv);
+        cutAttr.setXYZW(k, lv.x, lv.y, lv.z, nowT);
+      }
+      /**
+       * A piece the cut passes through is shown as two halves with flat faces: itself on the side its middle is on,
+       * and its other half drawn with whichever piece on the other side is nearest (`others`), to go where that goes.
+       * (Its body is not cut: it is the whole box still, on its own side. What is seen is cut.)
+       */
+      const cleft = (k, others) => {
+        if (halves.length >= HALVES || clipAttr.getX(k) ** 2 + clipAttr.getY(k) ** 2 + clipAttr.getZ(k) ** 2 > 0.5) return false;
+        const p = [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], sd = side(p), r = reachOf(k);
+        if (Math.abs(sd) > r - 0.025) return false;
+        const up = sd > 0, n = [lv.x, lv.y, lv.z];
+        let host = -1, best = 2.5 ** 2;
+        for (const o of others) { const d = (pos[o * 3] - p[0]) ** 2 + (pos[o * 3 + 1] - p[1]) ** 2 + (pos[o * 3 + 2] - p[2]) ** 2; if (d < best) { best = d; host = o; } }
+        // (its other half would be the upper one, and there is nothing above to carry it: it is left whole)
+        if (host < 0 && !up) return false;
+        const q = [rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]];
+        let rp = p, rq = q;
+        if (host >= 0) {
+          inv.set(-rot[host * 4], -rot[host * 4 + 1], -rot[host * 4 + 2], rot[host * 4 + 3]);
+          loc.set(p[0] - pos[host * 3], p[1] - pos[host * 3 + 1], p[2] - pos[host * 3 + 2]).applyQuaternion(inv); rp = [loc.x, loc.y, loc.z];
+          Q.set(q[0], q[1], q[2], q[3]).premultiply(inv); rq = [Q.x, Q.y, Q.z, Q.w];
+        }
+        // (in the piece's own frame the cut is n.x = -sd: it keeps the side its middle is on, its other half the other)
+        const o = up ? 1 : -1, g = ids.length + halves.length, look = mesh.geometry.attributes.aLook, tint = mesh.geometry.attributes.aTint;
+        clipAttr.setXYZW(k, n[0] * o, n[1] * o, n[2] * o, -sd * o); cutAttr.setXYZW(k, n[0], n[1], n[2], nowT);
+        clipAttr.setXYZW(g, -n[0] * o, -n[1] * o, -n[2] * o, sd * o); cutAttr.setXYZW(g, n[0], n[1], n[2], nowT);
+        look.setX(g, look.getX(k)); tint.setXYZ(g, tint.getX(k), tint.getY(k), tint.getZ(k));
+        look.needsUpdate = tint.needsUpdate = true;
+        halves.push({ src: k, host, rp, rq });
+        return true;
+      };
+      // The halves. What is above the cut moves as one: it slides along the cut and tips over its far edge, every
+      // piece given the velocity of one body turning (so its welds are not wrung); what is below is pressed a little
+      // the other way. (Pushed alone it went a few centimetres: the stone's friction takes a metre a second at once.)
+      // (which way it is lifted: straight off the cut, never downward; a steep cut parts its halves by less)
+      const lz = Math.max(N[2], 0), ll = Math.hypot(N[0], N[1], lz) || 1, liftD = [N[0] / ll, N[1] / ll, lz / ll], liftL = 2.4 * (0.35 + 0.65 * Math.abs(N[2]));
+      const steep = Math.abs(N[2]) < 0.5, tipAx = [N[1] * SL[2] - N[2] * SL[1], N[2] * SL[0] - N[0] * SL[2], N[0] * SL[1] - N[1] * SL[0]];
+      for (const c of crossed) {
+        const C = comps[c], up = [], down = [];
+        for (const k of C.ks) {
+          if (!s.bodies[ids[k]] || cap[k] || (partOfK[k] && !logK[k])) continue;
+          const p = [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]];
+          if (!inW(p)) continue;
+          (side(p) > 0 ? up : down).push(k);
+        }
+        // (it turns about the middle of what lies on the cut, pushed off toward the slide)
+        let cx = 0, cy = 0, cz = 0, cn = 0;
+        for (const k of up) if (side([pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]]) < 1.2) { cx += pos[k * 3]; cy += pos[k * 3 + 1]; cz += pos[k * 3 + 2]; cn++; }
+        if (cn) { cx /= cn; cy /= cn; cz /= cn; }
+        // (the violence of it: what is above is thrown up off the cut, sliding and turning over as it goes; the
+        // stones along the cut itself are torn loose from both halves and burst out of it; what is below jumps)
+        // (lifted 2 to 3.5 m: it hangs over where it stood, in the slowed time after the cut, before it comes down)
+        const w = 0.22 + 0.2 * Math.random(), sp = 0.45 + 0.4 * Math.random();
+        const spinAx = [tipAx[0] + (Math.random() - 0.5) * 0.6, tipAx[1] + (Math.random() - 0.5) * 0.6, tipAx[2] + (Math.random() - 0.5) * 0.6];
+        // What is above is not thrown: it is lifted off the cut all at once, every building the cut crossed by the
+        // same amount, and held there, still, in the air; then it is let go, tipping, and comes down (`hang`).
+        const slab = { ks: [], from: [], q: [], v: [], spin: [spinAx[0] * w, spinAx[1] * w, spinAx[2] * w], t: 0, put: false };
+        for (const k of up) {
+          const p = [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]], r = [p[0] - cx, p[1] - cy, p[2] - cz];
+          slab.ks.push(k); slab.from.push(p); slab.q.push([rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]]);
+          slab.v.push([SL[0] * sp + (spinAx[1] * r[2] - spinAx[2] * r[1]) * w, SL[1] * sp + (spinAx[2] * r[0] - spinAx[0] * r[2]) * w, SL[2] * sp + 0.9 + (spinAx[0] * r[1] - spinAx[1] * r[0]) * w]);
+          s.bodies[ids[k]].setFixed(true);
+          pieces++;
+        }
+        if (slab.ks.length) {
+          slab.D = [liftD[0] * liftL, liftD[1] * liftL, liftD[2] * liftL]; hung.push(slab);
+        }
+        // (what is below is left exactly as it stands. And every piece the cut passed through is shown cut, clean:
+        // none is torn out of it. A little dust comes off the cut.)
+        for (const k of up) if (cleft(k, down)) pieces++;
+        for (const k of down) if (cleft(k, up)) { pieces++; if (fx && Math.random() < 0.3) { const look = lookOf(s.pieces[ids[k]])[1], c = new THREE.Color(typeof look === 'string' ? look : '#b3a995'); fx.spawn({ kind: 2, x: pos[k * 3], y: pos[k * 3 + 2], z: -pos[k * 3 + 1], vx: fx.rnd(1.5), vy: 0.6 + 1.2 * Math.random(), vz: fx.rnd(1.5), life: 1.4 + Math.random(), size: [0.4, 1.8], colour: [c.r * 0.9 + 0.1, c.g * 0.9 + 0.1, c.b * 0.9 + 0.1], alpha: 0.26 }); } }
+      }
+      cutAttr.needsUpdate = clipAttr.needsUpdate = true;
+      mesh.count = ids.length + halves.length; halvesNew = true;
+      // the trees: one whose trunk it crosses is cut there
+      for (const g of groves) {
+        if (g.state !== 'stand') continue;
+        const trunks = g.tree.parts.map((id) => meadow.parts[id]).filter((p) => p.kind === 'trunk');
+        const tip = Ph(trunks[trunks.length - 1].b), tipSide = side(tip) > 0;
+        let c = null;
+        for (const tr of trunks) {
+          const a = Ph(tr.a), b = Ph(tr.b), sa = side(a), sb = side(b);
+          if (sa > 0 === sb > 0) continue;
+          const u = sa / (sa - sb), x = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+          if (inW(x)) { c = x; break; }
+        }
+        if (!c) {
+          // (through its crown only: its leaves are shorn along the line)
+          if (g.tree.clumps.some((cl) => { const p = Ph(cl); return Math.abs(side(p)) < cl[3] && inW(p); })) shed(g, 70, 0, 1, 0, 2.5);
+          continue;
+        }
+        trees++;
+        cutTree(g, c, tipSide, side, SL, E);
+      }
+      return { welds, pieces, trees };
+    },
     fling(c, speed) {
       wake();
       const pc = toPhys(c);
@@ -765,6 +1027,39 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       rouse(x, -z, null, wide + 3);
       for (const g of groves) if (g.state === 'stand' && power >= (g.tree.kind === 'pine' ? 0.5 : 0.8) && Math.hypot(g.x0 - x, g.z0 - z) < wide * 0.7 + 1) fall(g, dx, -dz);
     },
+    /** A blast goes off at p: every tree standing within r of it is thrown down, away from it. (Nothing else is touched.) */
+    flatten(p, r) {
+      let n = 0;
+      for (const g of groves) {
+        if (g.state !== 'stand') continue;
+        const dx = g.x0 - p.x, dz = g.z0 - p.z, d = Math.hypot(dx, dz);
+        if (d > r) continue;
+        fall(g, dx / (d || 1), -dz / (d || 1)); n++;
+      }
+      if (n) wake();
+      return n;
+    },
+    /**
+     * A blast of air goes out from p over the ground: what lies loose where its front has just passed (between `from`
+     * and `to` metres of p) is thrown outward, so fast (m/s) at p and less further off, nothing past `far`. What is
+     * held by a weld, or held fast, is left as it is: this breaks nothing.
+     */
+    puff(p, from, to, speed, far) {
+      const cx = p.x - ox, cy = -(p.z - oz);
+      let n = 0;
+      for (let k = 0; k < ids.length; k++) {
+        const body = s.bodies[ids[k]];
+        if (!body || cap[k] || (partOfK[k] && !logK[k]) || !comps[compOf[k]]?.live) continue;
+        const dx = pos[k * 3] - cx, dy = pos[k * 3 + 1] - cy, d = Math.hypot(dx, dy);
+        if (d < from || d >= to || d > far) continue;
+        if (s.weldsOf[ids[k]].some((i) => s.joints[i])) continue;
+        const f = speed * (1 - d / far) * s.mass[ids[k]], l = d || 1;
+        body.applyImpulse([(dx / l) * f, (dy / l) * f, 0.35 * f]);
+        n++;
+      }
+      if (n) wake();
+      return n;
+    },
     /** Wind over the ground at (x, z), blowing along (dx, dz): what stands in it within `wide` is pushed so hard (m/s²). */
     push(x, z, dx, dz, wide, accel, dt) {
       wake();
@@ -779,5 +1074,6 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       }
     },
   };
+  trees0 = api.memory.trees();
   return api;
 }

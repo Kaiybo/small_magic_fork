@@ -1,5 +1,5 @@
-// What is drawn over the picture while they play: the seven spells, as a row of medallions at the top left.
-// Each is a painted medallion (public/ui/1.webp to 7.webp, made with an image model in the style of the cover).
+// What is drawn over the picture while they play: the spells, as a row of medallions at the top left.
+// Each is a painted medallion (public/ui/1.webp to 9.webp, made with an image model in the style of the cover).
 // The one in hand is larger and lit, its rim fills as the spell is gathered, and its name is written under the row.
 // Under each picture is a plain medallion drawn here, a dark disc with a gold rim and the spell's emblem in line
 // work: it is what is seen if a picture is missing.
@@ -40,6 +40,8 @@ const EMBLEMS = {
     { d: 'M-6.4 -9 H6.4 M-6.4 9 H6.4 M-5 -9 C-5 -3.4 -1.2 -1.6 0 0 C1.2 -1.6 5 -3.4 5 -9 M-5 9 C-5 3.4 -1.2 1.6 0 0 C1.2 1.6 5 3.4 5 9' },
     { d: 'M-3.4 8 Q0 2.6 3.4 8 Z', fill: true },
   ],
+  // a cut across the disc: one thin line, tapering to points, and the disc moved a little along it
+  cleave: [{ d: 'M-10.4 7.4 L10.4 -7.4', thin: true }, { d: 'M-8.6 5.2 Q0 0.6 8.6 -5.8 Q0 -0.6 -8.6 5.2 Z', fill: true }],
   // a funnel: bands of it, narrowing and leaning as they go down
   tornado: [{ d: 'M-9 -8 Q0 -5.4 9 -8 M-7 -4.2 Q0.4 -1.8 7.4 -4.4 M-4.6 -0.4 Q0.8 1.6 5.6 -0.6 M-2.4 3.4 Q1 5 4 3.2 M-0.4 7 Q1.2 8.2 2.6 7' }],
 };

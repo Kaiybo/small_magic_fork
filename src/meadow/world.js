@@ -16,6 +16,8 @@ const TAU = Math.PI * 2, C = (hex) => new THREE.Color(hex);
 export const WATER = -0.14;
 const HOME = [0, -4], EDGE = 84;
 const CIRCLE = [5, -31], POND = [19, 5, 7.5];
+// (a hill at the meadow's north end, behind the hamlet, to stand on above its roofs: where, how far its foot is, how high)
+const HILL = [4, 72, 27, 9];
 const STREAM = [[-140, 22], [-70, 12], [-34, 7], [-14, 2.5], [0, 4.5], [10, 3.5], [19, 5], [34, 1], [60, -8], [140, -24]];
 const WAY = [[0, 36], [-1, 26], [-3, 16], [-1.5, 8], [0, 4.5], [1.5, -2], [0.5, -12], [3, -22], [5, -30]];
 const STEPS = [[-0.9, 6.3], [-0.4, 5.2], [0.1, 4.2], [0.5, 3.2], [0.9, 2.3]];
@@ -47,6 +49,7 @@ function raw(x, z) {
   const roll_ = sstep(-1, -14, w);
   let h = 0.42 + (1.5 * noise(x * 0.014 + 2, z * 0.014) + 0.55 * noise(x * 0.045 + 7, z * 0.045) + 2.1) * roll_;
   h += 3.2 * sstep(26, 5, Math.hypot(x - CIRCLE[0], z - CIRCLE[1]));
+  h += HILL[3] * sstep(HILL[2], 4, Math.hypot(x - HILL[0], z - HILL[1]) + 2.5 * noise(x * 0.06 + 3, z * 0.06 + 9));
   h += sstep(94, 250, r) * (14 + 20 * noise(x * 0.0042 + 11, z * 0.0042) + 7 * noise(x * 0.012, z * 0.012 + 3));
   const bed = sstep(-1.5, 1.0, w) * sstep(150, 95, r);
   h = h * (1 - bed) - 0.8 * bed;

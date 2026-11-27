@@ -53,6 +53,8 @@ export class Input {
       sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
       strafe: (this.mouse.right && document.pointerLockElement === this.el) || k.has('KeyF'),
       jump: this.pressed.has('Space'), jumpHeld: k.has('Space'),
+      // (the sandbox: Shift pressed is a dash, and held on is a sprint; a duel reads its own keys)
+      dash: this.pressed.has('ShiftLeft') || this.pressed.has('ShiftRight'), resetHold: 0,
       look: { x: this.mouse.x * this.sensitivity, y: this.mouse.y * this.sensitivity },
       zoom: this.mouse.wheel,
       device: 'keyboard',
@@ -97,6 +99,14 @@ export class Input {
       // lightning), the left frost while held; of the four on the right, the left one a wall and the top one an explosion.
       const rt = (pad.buttons[7]?.value ?? 0) > 0.4;
       s.duel = { fire: btn(5), ward: (pad.buttons[6]?.value ?? 0) > 0.4, frost: btn(4), dash: rt && !this.pad.rt, wall: btn(2) && !this.pad.x, blast: btn(3) && !this.pad.y };
+      // (the top one of the four, held for half a second: everything is put back as it was. Once a hold.)
+      this.pad.yFor = btn(3) ? (this.pad.yFor ?? 0) + dt : 0;
+      if (this.pad.yFor >= 0.5 && !this.pad.yDone) { s.reset = true; this.pad.yDone = true; }
+      s.resetHold = this.pad.yDone ? 0 : Math.min(1, this.pad.yFor / 0.5);
+      // (the right one of the four: a dash, in the sandbox)
+      if (btn(1) && !this.pad.b) s.dash = true;
+      this.pad.b = btn(1);
+      if (!btn(3)) this.pad.yDone = false;
       if (btn(11) && !this.pad.r3) s.view = true;
       this.pad.rt = rt; this.pad.x = btn(2); this.pad.y = btn(3); this.pad.r3 = btn(11);
       this.pad.a = btn(0); this.pad.l3 = btn(10);

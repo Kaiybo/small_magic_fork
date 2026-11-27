@@ -10,8 +10,9 @@ Staff magic in a painted meadow, in two ways.
 - **The duel:** one wizard against one, with another player on Patch (a friend by a link, or a quick match) or
   against a rival the game makes. Lightning, fire, a ward, a wall of stone, an explosion, frost and a dash; best of
   three rounds.
-- **The sandbox:** alone, in first person, with eight spells, from a fire bolt to a tornado, a black hole and the
-  stopping and winding back of time, and a hamlet whose buildings and trees really come apart.
+- **The sandbox:** alone, with nine spells, from a fire bolt to a tornado, a black hole, the stopping and winding
+  back of time, and the Cleave, a line drawn across the view that cuts everything along it; and a hamlet whose
+  buildings and trees really come apart. R puts it all back.
 
 The world is drawn by code: there are no models or textures in it. What is painted or recorded: the spell
 medallions and the frame of the life bar, the wizard every player is seen as, the title's music, and recordings laid
@@ -43,8 +44,11 @@ The sandbox:
 | --- | --- | --- |
 | Move, look | WASD, mouse | left stick, right stick |
 | Cast (hold for more) | left button | right trigger |
-| Change spell | 1 to 8, or the wheel | shoulders |
-| Sprint, jump | Shift, Space | press the left stick, bottom button |
+| Change spell | 1 to 9, or the wheel | shoulders |
+| Dash (upward with jump held) | Shift | right one of the four |
+| Sprint, jump | Shift held on, Space | press the left stick, bottom button |
+| The Cleave (spell 9) | click to stop time, then drag a line and let go; right button to put it away | right trigger, then right trigger held and the right stick; left trigger |
+| Reset the meadow | R | hold the top one of the four |
 | Pause | P | Start |
 
 What is shown on screen follows what was last used: the keys and mouse, or the controller's own marks. Menus work
@@ -72,14 +76,14 @@ M turns the sound on and off.
 
 - **In the repo:** every sound is built in layers in `src/sound.js`, and each has a part made in code. Five footsteps
   on grass (`public/sfx`, CC0) are here too. So a fresh copy plays and sounds, with nothing added.
-- **Not in the repo:** the published game also plays 62 recordings from the Sonniss GDC Game Audio Bundles, which make
+- **Not in the repo:** the published game also plays 68 recordings from the Sonniss GDC Game Audio Bundles, which make
   it sound far fuller. Their licence lets a game use them but does not let anyone pass the files on, so they are left
   out, and `.gitignore` keeps them out.
 
 To get them, **ask the person first** (it downloads about 900 MB from Sonniss's official mirror), then:
 
 ```sh
-node tools/sounds.mjs fetch    # downloads the 62 recordings and cuts them into public/audio (needs ffmpeg)
+node tools/sounds.mjs fetch    # downloads the 68 recordings and cuts them into public/audio (needs ffmpeg)
 node tools/sounds.mjs check    # lists every sound file as ok or MISSING; exits 0 when all are there
 npm run build
 ```

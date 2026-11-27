@@ -7,7 +7,7 @@ the game still sounds, more plainly). Both can be got again, free. Ask the perso
 | | Without it | To get it |
 | --- | --- | --- |
 | The wizard and his moves (`public/people/`) | No duel, no menu: the page opens as the sandbox and says so at the foot of its first screen | The person signs in to Mixamo and downloads 17 files; then one Blender command. [The wizard](#the-wizard), below |
-| 62 recordings (`public/audio/`) | Every sound is only its part made in code | `node tools/sounds.mjs fetch` (about 900 MB down, 10 MB kept). [The recordings](#the-recordings), below |
+| 68 recordings (`public/audio/`) | Every sound is only its part made in code | `node tools/sounds.mjs fetch` (about 900 MB down, 10 MB kept). [The recordings](#the-recordings), below |
 
 Rules for both: they are **not in this repo** and `.gitignore` keeps them out; **never commit them** to a repo other
 people can read, and never upload them anywhere as files of their own; a game you publish **may** contain them.
@@ -67,7 +67,7 @@ own with other moves needs its moves named in `MOVES` in `src/wizard.js`, and th
 Every sound in the game is built in layers (`src/sound.js`). Each has a part made in code, which is in this repo, and
 five footsteps on grass that are CC0 are in `public/sfx`. So a copy of this repo sounds, with nothing added.
 
-The published game also lays **62 recordings** over those parts, cut into the 99 small files listed below. They come
+The published game also lays **68 recordings** over those parts, cut into the 105 small files listed below. They come
 from the Sonniss GDC Game Audio Bundles. Their licence (https://sonniss.com/gdc-bundle-license/) lets anyone use them in
 a game, free, with no credit needed, but does not let anyone pass the recordings on as files. Say in your game's
 credits that its sound uses Sonniss recordings, and don't call its sound CC0 or CC BY.
@@ -77,7 +77,7 @@ credited in `public/CREDITS.md`.
 
 ### Getting them
 
-1. **Ask the person first.** It downloads 62 files, about 900 MB, from `ftpmirror.your.org`, Sonniss's official mirror.
+1. **Ask the person first.** It downloads 68 files, about 900 MB, from `ftpmirror.your.org`, Sonniss's official mirror.
 2. Run `node tools/sounds.mjs fetch`. It needs Node 20 or later, and ffmpeg with libvorbis on the path. It puts the
    recordings in `sonniss/`, skips any already there, and cuts them into `public/audio` (about 10 MB).
 3. Run `node tools/sounds.mjs check`. It names every file and says `ok` or `MISSING`; it exits 0 when all are there.
@@ -147,6 +147,12 @@ column, and build. Each row says what the sound is for, so that a replacement ca
 | `wardhit.ogg` | A spell stopped by a ward: a blow of energy on it | GDC 2020 | David Dumais Audio - Electricity Magic 1 | Magic_Spells_Impact_Electricity25.wav | 1.3 s from its first sound |
 | `wardzap.ogg` | A spell sent back by a ward: a crack of it | GDC 2020 | David Dumais Audio - Electricity Magic 1 | Magic_Spells_CastShort_Electricity_General08.wav | 1 s from its first sound |
 | `zap.ogg` | Lightning let go: a surge of it | GDC 2018 | Gamemaster Audio - Magic and Spell Sounds | electric_surge_blast_04.wav | 0.95 s from 0.24 s in |
+| `slash.ogg` | The Cleave let go: a short ringing swoosh, like a blade drawn through the air | GDC 2016 | 3maze -  Cinematic Swoosh | pang_short_R_to_L_003.wav | all of it |
+| `glint.ogg` | The Cleave being drawn: a soft glowing swoosh | GDC 2016 | 3maze -  Cinematic Swoosh | glow_med_L_to_R_002.wav | all of it |
+| `cuthit.ogg` | The Cleave cutting: a deep, heavy cinematic hit | GDC 2016 | SoundBits -  Cinematic Hits & Transitions 2 | CHT2_Cinematic_Hit_096.wav | 4 s from its first sound |
+| `shing.ogg` | The Cleave cutting: a blade drawn hard across metal, high and piercing | GDC 2020 | 344 Audio - Medieval Battle | Sword Scrapes Multiple, Battle, Metal, Slash, Draw.wav | 0.42 s from 0.15 s in |
+| `bladering.ogg` | The Cleave cutting: the blade ringing on after it, one high clear note | GDC 2019 | L.A. Sounds - Transition Movement Pack 002 | Sword Ring Scrape Gleam 02.wav | 1.1 s from 1.5 s in |
+| `clang.ogg` | The Cleave cutting: steel struck once, short and bright | GDC 2020 | SmartSoundFX - Medieval | SWORD Hit Metal 02.wav | 0.5 s from its first sound |
 | `crack.ogg` | Lightning: the snap of a high-voltage arc | GDC 2018 | Hear and Now Sound - High Voltage Electricity - The Essential Collection | High Voltage Electric Arcs 2.wav | 0.24 s from 5.79 s in |
 | `shock.ogg` | Lightning crawling over whoever it struck: a buzzing shock | GDC 2018 | Hear and Now Sound - High Voltage Electricity - The Essential Collection | Damp Electric Shock 8.wav | 0.6 s from 8.4 s in |
 | `thunder.ogg` | Lightning: the crack of thunder under it | GDC 2018 | Soundrangers - Thunder | thunder_strike_03.wav | 0.9 s from 0.58 s in |

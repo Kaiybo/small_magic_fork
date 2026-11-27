@@ -20,6 +20,22 @@ export class Walker {
     this.kit = null; this.hang = false; this.asked = 0; this.spare = 0; this.steps = 0;
   }
 
+  /** Carried so far over the ground by something other than his own feet (a gust): in short steps, kept out of trunks, stones and what is built at each, and inside the meadow. */
+  shove(dx, dz) {
+    const w = this.world, f = this.feet, n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.25));
+    for (let i = 0; i < n; i++) {
+      f.x += dx / n; f.z += dz / n;
+      for (const c of w.colliders) {
+        if (c.tree?.down) continue;
+        const ex = f.x - c.x, ez = f.z - c.z, d = Math.hypot(ex, ez), min = c.r + 0.32;
+        if (d < min && d > 1e-4) { f.x = c.x + (ex / d) * min; f.z = c.z + (ez / d) * min; }
+      }
+      w.blockers?.(f);
+      const hx = f.x - w.home[0], hz = f.z - w.home[1], d = Math.hypot(hx, hz);
+      if (d > w.edge) { f.x = w.home[0] + (hx / d) * w.edge; f.z = w.home[1] + (hz / d) * w.edge; }
+    }
+  }
+
   update(dt, inp) {
     const w = this.world, f = this.feet;
     this.yaw -= inp.look.x;

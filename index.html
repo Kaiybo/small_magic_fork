@@ -84,6 +84,9 @@
       #seek.here { animation: none; color: #fff3cf; }
       @keyframes seek { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.95; } }
       body.titled #seek, body.shot #seek { display: none; }
+      /* The Cleave's brush is out: what to do with it, said small under the middle of the view. */
+      #cut-tip { position: fixed; left: 50%; top: 66%; transform: translateX(-50%); z-index: 4; font-size: 1.5vh; letter-spacing: 0.22em; text-transform: uppercase; color: #f1d9a4; text-shadow: 0 0 0.8vh #110c22, 0 0.1vh 0.3vh #110c22; pointer-events: none; opacity: 0.85; }
+      body.titled #cut-tip, body.shot #cut-tip, body.menued #cut-tip { display: none; }
       #grab { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 4; padding: 1.2vh 2.6vh; border-radius: 0.6vh; background: rgba(17, 12, 34, 0.8); color: #f6ead0; box-shadow: inset 0 0 0 1px rgba(241, 217, 164, 0.55);
         font: 1.8vh 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; letter-spacing: 0.3em; text-transform: uppercase; pointer-events: none; }
       #begin { font-size: 1.9vh; letter-spacing: 0.36em; margin-right: -0.36em; animation: breathe 2.6s ease-in-out infinite; }
@@ -104,6 +107,16 @@
       #hint { position: fixed; left: 50%; bottom: 3.6vh; transform: translateX(-50%); color: #f6ead0; font: 1.5vh/1.4 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; letter-spacing: 0.16em; text-transform: uppercase; text-align: center; width: max-content; max-width: 86vw;
         text-shadow: 0 0 0.7vh rgba(8, 5, 20, 0.95), 0 0 0.3vh rgba(8, 5, 20, 0.9), 0 0.1vh 0.2vh rgba(8, 5, 20, 0.9); transition: opacity 2s; pointer-events: none; }
       #hint.faded { opacity: 0; }
+      /* The sandbox: how to put it all back, always there, small, in the corner the spells are not in. The lettering of
+         the line of controls and the key caps of the rest; it brightens as it is done, and a line under it fills
+         while a pad's button is held toward it. */
+      #reset-tip { position: fixed; right: 3.4vh; top: 3.6vh; display: flex; align-items: center; gap: 0.7em; pointer-events: none; color: #f6ead0; font: 1.75vh/1 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; letter-spacing: 0.16em; text-transform: uppercase; text-shadow: 0 0.1vh 0.5vh rgba(6, 4, 16, 0.75); opacity: 0.8; transition: opacity 0.5s; }
+      #reset-tip[hidden] { display: none; }
+      #reset-tip .pb { font-size: 1.05em; }
+      #reset-tip .w { position: relative; padding-bottom: 0.5em; margin-bottom: -0.5em; }
+      #reset-tip .w::after { content: ''; position: absolute; left: 0; bottom: 0; height: 0.12em; width: calc(var(--g, 0) * (100% - 0.16em)); background: #f1d9a4; border-radius: 1px; }
+      #reset-tip.done { opacity: 1; transition: opacity 0.05s; }
+      body.titled #reset-tip, body.menued #reset-tip, body.shot #reset-tip { display: none; }
       #aim { position: fixed; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: rgba(255, 255, 255, 0.8); box-shadow: 0 0 4px rgba(0, 20, 60, 0.6); pointer-events: none; }
 
       /* The spells: a row of medallions at the top left (src/hud.js draws them). Each is a dark disc with a fine gold
@@ -176,9 +189,11 @@
     <div id="pause" class="sheet" hidden><div><h1>Paused</h1><p id="resume">Click to carry on</p><p><em>M: sound on or off &middot; H: the controls</em></p></div></div>
     <div id="aim"></div>
     <div id="spells"></div>
+    <div id="reset-tip" hidden><span class="k"></span><span class="w">Reset</span></div>
     <div id="grab" hidden>Click to play</div>
     <div id="seek" hidden>Looking for a rival</div>
-    <div id="hint">WASD move &middot; Shift sprint &middot; Space jump &middot; Left button casts, hold for more<br>1 to 8 or the wheel changes spell &middot; V changes the view &middot; P pauses &middot; H hides this</div>
+    <div id="cut-tip" hidden>Drag to cut</div>
+    <div id="hint">WASD move &middot; Shift dashes, hold to sprint &middot; Space jump &middot; Left button casts, hold for more<br>1 to 9 or the wheel changes spell &middot; V changes the view &middot; P pauses &middot; H hides this</div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -2,7 +2,7 @@
 // free to use in a game, but not to pass on as files, so they are not in this repo (MISSING_ASSETS.md). With none of
 // them the game still sounds: every sound has a part made in code (src/sound.js).
 //
-//   node tools/sounds.mjs fetch   downloads the 62 recordings, about 900 MB, one by one from Sonniss's official mirror
+//   node tools/sounds.mjs fetch   downloads the 68 recordings, about 900 MB, one by one from Sonniss's official mirror
 //                                 into ./sonniss (skipping any already there), then cuts them
 //   node tools/sounds.mjs check   says which of the game's sound files are in public/audio and which are missing
 //   node tools/sounds.mjs         cuts them from recordings already on disk (also: `cut`)
@@ -76,6 +76,12 @@ export const SOUNDS = [
   { id: 'wardhit', what: 'A spell stopped by a ward: a blow of energy on it', length: 1.3, year: 2020, library: 'David Dumais Audio - Electricity Magic 1', file: 'Magic_Spells_Impact_Electricity25.wav' },
   { id: 'wardzap', what: 'A spell sent back by a ward: a crack of it', length: 1.0, year: 2020, library: 'David Dumais Audio - Electricity Magic 1', file: 'Magic_Spells_CastShort_Electricity_General08.wav' },
   { id: 'zap', what: 'Lightning let go: a surge of it', from: 0.24, length: 0.95, year: 2018, library: 'Gamemaster Audio - Magic and Spell Sounds', file: 'electric_surge_blast_04.wav' },
+  { id: 'slash', what: 'The Cleave let go: a short ringing swoosh, like a blade drawn through the air', year: 2016, library: '3maze -  Cinematic Swoosh', file: 'pang_short_R_to_L_003.wav' },
+  { id: 'glint', what: 'The Cleave being drawn: a soft glowing swoosh', year: 2016, library: '3maze -  Cinematic Swoosh', file: 'glow_med_L_to_R_002.wav' },
+  { id: 'cuthit', what: 'The Cleave cutting: a deep, heavy cinematic hit', length: 4, year: 2016, library: 'SoundBits -  Cinematic Hits & Transitions 2', file: 'CHT2_Cinematic_Hit_096.wav' },
+  { id: 'shing', what: 'The Cleave cutting: a blade drawn hard across metal, high and piercing', from: 0.15, length: 0.42, year: 2020, library: '344 Audio - Medieval Battle', file: 'Sword Scrapes Multiple, Battle, Metal, Slash, Draw.wav' },
+  { id: 'bladering', what: 'The Cleave cutting: the blade ringing on after it, one high clear note', from: 1.5, length: 1.1, year: 2019, library: 'L.A. Sounds - Transition Movement Pack 002', file: 'Sword Ring Scrape Gleam 02.wav' },
+  { id: 'clang', what: 'The Cleave cutting: steel struck once, short and bright', length: 0.5, year: 2020, library: 'SmartSoundFX - Medieval', file: 'SWORD Hit Metal 02.wav' },
   { id: 'crack', what: 'Lightning: the snap of a high-voltage arc', from: 5.79, length: 0.24, year: 2018, library: 'Hear and Now Sound - High Voltage Electricity - The Essential Collection', file: 'High Voltage Electric Arcs 2.wav' },
   { id: 'shock', what: 'Lightning crawling over whoever it struck: a buzzing shock', from: 8.4, length: 0.6, year: 2018, library: 'Hear and Now Sound - High Voltage Electricity - The Essential Collection', file: 'Damp Electric Shock 8.wav' },
   { id: 'thunder', what: 'Lightning: the crack of thunder under it', from: 0.58, length: 0.9, year: 2018, library: 'Soundrangers - Thunder', file: 'thunder_strike_03.wav' },

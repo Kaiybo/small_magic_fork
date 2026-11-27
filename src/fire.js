@@ -77,6 +77,8 @@ export function createFire({ world, air, fx, flames }) {
     /** Sets light to the ground within r of a place. Says whether anything caught. */
     /** For the spell of time: what is burning, how hot, and what there is left to burn. */
     memory: { heat, fuel, reach, active },
+    /** Nothing burns, and nothing has: every fire out, and the grass whole to burn again. (The marks on the ground are the world's to clear.) */
+    reset() { heat.fill(0); reach.fill(0); green.fill(0); fuel.set(full); active.clear(); glare = 0; },
     ignite(x, z, r, far = 1) { let any = false; each(x, z, r, (k, d) => { if (light(k, 0.55 - 0.45 * (d / r), far)) any = true; }); if (any) S.touch(); return any; },
     /** Puts out what is burning within r of a place. Says how much there was. */
     quench(x, z, r) { let n = 0; each(x, z, r, (k) => { if (heat[k] > 0) { heat[k] = 0; data[k * 4 + 2] = 0; active.delete(k); n++; } }); if (n) S.touch(); return n; },

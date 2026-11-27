@@ -184,16 +184,20 @@ class Pool {
 
 export function createFx(air) {
   const U = air.uniforms, light = new Pool(9000, true), soft = new Pool(5000, false), group = new THREE.Group();
-  for (const pool of [light, soft]) { air.share(pool.mesh.material); pool.mesh.material.uniforms = Object.fromEntries(Object.keys(U).map((k) => [k, U[k]])); }
-  group.add(soft.mesh, light.mesh);
+  // (what a blast throws, asked for with `quick`: kept apart, because it goes by a clock of its own. A shock's wind is
+  // not slowed when the world is: see `update`.)
+  const gale = new Pool(7000, false);
+  for (const pool of [light, soft, gale]) { air.share(pool.mesh.material); pool.mesh.material.uniforms = Object.fromEntries(Object.keys(U).map((k) => [k, U[k]])); }
+  group.add(soft.mesh, gale.mesh, light.mesh);
   const rnd = (a = 1) => (Math.random() - 0.5) * 2 * a;
   return {
     group, rnd,
     /** A place every mark is drawn to: { x, y, z, pull, swirl, kill, range }, or null. */
     attract: null,
-    get count() { return light.n + soft.n; },
+    get count() { return light.n + soft.n + gale.n; },
     /** One mark. kind: see the head of this file. */
-    spawn(o) { (o.kind === 2 || o.kind === 4 ? soft : light).add(o); },
-    update(dt) { const w = U.uWind.value; light.update(dt, w.x * w.z * 6, w.y * w.z * 6, this.attract); soft.update(dt, w.x * w.z * 6, w.y * w.z * 6, this.attract); },
+    spawn(o) { (o.quick ? gale : o.kind === 2 || o.kind === 4 ? soft : light).add(o); },
+    /** dt: the world's time. quick: the time for what was spawned `quick` (the same, unless something has slowed the world that does not slow them). */
+    update(dt, quick = dt) { const w = U.uWind.value; light.update(dt, w.x * w.z * 6, w.y * w.z * 6, this.attract); soft.update(dt, w.x * w.z * 6, w.y * w.z * 6, this.attract); gale.update(quick, w.x * w.z * 6, w.y * w.z * 6, this.attract); },
   };
 }

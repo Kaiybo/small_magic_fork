@@ -851,8 +851,42 @@ export function createSound({ offline = 0 } = {}) {
   /** Something that happens at an instant. */
   let bite = null;
   const wards = { you: null, foe: null };
+  let cleaveDraw = null;
   function cue(what, o) {
     const at = t();
+    // The Cleave: a soft glowing swoosh while the line is drawn; let go, a short ringing swoosh like a blade drawn,
+    // and the world falls silent for the frozen instant; then the cut lands, a deep heavy hit, and stone grinds as
+    // the halves begin to slide, with masonry breaking under it.
+    // The meadow put back as it was: a soft rush of light, and leaves settling.
+    if (what === 'cleave') {
+      if (o.what === 'draw') { cleaveDraw?.stop(at + 0.05); cleaveDraw = play('glint', { at, gain: 0.3, rate: 1.05, air: 0.25, shape: [[0, 0.2], [0.25, 1], [1.4, 0.8], [2.8, 0.001]] }); return; }
+      if (o.what === 'cancel') { cleaveDraw?.stop(at + 0.12); cleaveDraw = null; play('glint', { at, gain: 0.12, rate: 0.8, rev: true, low: 2500, shape: [[0, 1], [0.3, 0.001]] })?.stop(at + 0.35); return; }
+      if (o.what === 'release') {
+        cleaveDraw?.stop(at + 0.03); cleaveDraw = null;
+        duck(at, 0.08, 0.42);
+        play('slash', { at, gain: 0.85, rate: 1.0, air: 0.3, to: head });
+        // The piercing part of it. Steel drawn hard across steel, begun as it is let go so that it is at its sharpest
+        // just as the cut is made (a sixth of a second on: cleave.js, T.duo); there, steel struck once; and the blade
+        // ringing on after, one high clear note, through the dark of the instant.
+        const cutAt = at + 0.167;
+        play('shing', { at, gain: 0.85, rate: 1.05, to: head });
+        play('clang', { at: cutAt - 0.04, gain: 0.5, rate: 1.1, to: head });
+        play('bladering', { at: cutAt - 0.14, gain: 0.36, air: 0.35, to: head, shape: [[0, 0.4], [0.14, 1], [0.95, 0.001]] })?.stop(cutAt + 0.9);
+        return;
+      }
+      if (o.what === 'hit') {
+        const much = Math.min(1, (o.welds ?? 0) / 40 + (o.trees ?? 0) * 0.3 + (o.ground ?? 0) / 200);
+        play('cuthit', { at, gain: 0.75 + 0.25 * much, to: head });
+        play('slam', { at, gain: 0.25 + 0.3 * much, rate: 0.7, air: 0.3 });
+        if (o.welds > 0) {
+          play('grind', { at: at + 0.25, gain: 0.35 + 0.4 * much, rate: 0.9, from: 3, air: 0.2, shape: [[0, 0.2], [0.4, 1], [1.6, 0.7], [2.6, 0.001]] })?.stop(at + 2.9);
+          play('rockbreak', { at: at + 0.08, gain: 0.3 + 0.3 * much, rate: 0.95 });
+        }
+        if (o.trees > 0) play('creaks', { at: at + 0.3, gain: 0.5, rate: 1.4, from: 4, shape: [[0, 0.3], [0.3, 1], [1.4, 0.001]] })?.stop(at + 1.5);
+        return;
+      }
+      return;
+    }
     // A ward (a duel): heard going up; it sings, a crystal glass, for as long as it is held; and heard coming down.
     // Another's is the same, a little lower, and quieter the further off they stand.
     if (what === 'ward') {

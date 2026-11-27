@@ -9,6 +9,8 @@
 //   Tornado  called down over a place (twister.js), then led about by where the staff points for as long as the button is down.
 //   Singularity  held open over a place for as long as the button is down (hole.js); let go, it shuts and throws out what it took.
 //   Explosion  gathered: held for some seconds until it goes by itself (blast.js). Let go sooner and it comes to nothing.
+//   Cleave  drawn: held while the staff is swept across what is to be cut, let go to cut it (cleave.js): a line, a
+//           frozen instant, and everything it crossed comes apart along it.
 // Every spell is a light, and where a poured one works it draws its seal on the ground.
 import * as THREE from 'three';
 
@@ -21,20 +23,21 @@ export const SPELLS = [
   { key: 'singularity', name: 'Singularity', colour: '#a06bff', pour: false, sides: 7 },
   { key: 'tornado', name: 'Tornado', colour: '#8fe0e4', pour: false, sides: 9 },
   { key: 'time', name: 'Time', colour: '#ffd98a', pour: false, sides: 12 },
+  { key: 'cleave', name: 'Cleave', colour: '#fff1c9', pour: false, sides: 2 },
 ];
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
-export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, time, camera, walker, dom, onSelect }) {
+export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, hole, twister, time, cleave, camera, walker, dom, onSelect }) {
   const U = air.uniforms, rnd = fx.rnd, cols = SPELLS.map((s) => new THREE.Color(s.colour));
   const dir = V(0, 0, -1), tip = V(0, 0, 0), tmp = V(0, 0, 0), flat = V(0, 0, 0);
   const bolts = [], gusts = [], flash = { x: 0, y: -999, z: 0, power: 0, r: 1, c: [1, 1, 1] }, shock = { x: 0, z: 0, r: 1, power: 0 };
   let selected = 0, down = false, hold = 0, sealPower = 0, cooldown = 0, kick = 0, beamPower = 0, beamKind = 'frost', channel = false, tether = false, leash = false;
   const beamTo = V(0, 0, -1);
-  const select = (i) => { if (time && time.phase !== 'idle' && ((i % SPELLS.length) + SPELLS.length) % SPELLS.length !== selected) time.end(); if (channel) { channel = false; blast.cancel(); } if (tether) { tether = false; hole.release(); } if (leash) { leash = false; twister.release(); } selected = ((i % SPELLS.length) + SPELLS.length) % SPELLS.length; hold = 0; onSelect?.(selected); };
+  const select = (i) => { if (time && time.phase !== 'idle' && ((i % SPELLS.length) + SPELLS.length) % SPELLS.length !== selected) time.end(); if (channel) { channel = false; blast.cancel(); } if (tether) { tether = false; hole.release(); } if (leash) { leash = false; twister.release(); } cleave?.cancel(); selected = ((i % SPELLS.length) + SPELLS.length) % SPELLS.length; hold = 0; onSelect?.(selected); };
   if (dom) {
     dom.addEventListener('mousedown', (e) => { if (e.button === 0 && document.pointerLockElement === dom) down = true; });
     addEventListener('mouseup', (e) => { if (e.button === 0) down = false; });
-    addEventListener('keydown', (e) => { const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'].indexOf(e.code); if (n >= 0) select(n); });
+    addEventListener('keydown', (e) => { const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].indexOf(e.code); if (n >= 0) select(n); });
     dom.addEventListener('wheel', (e) => select(selected + Math.sign(e.deltaY)));
   }
   let lit = false;
@@ -99,9 +102,11 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
     get cast() { return cast; }, set hear(fn) { heard = fn; },
     press() { down = true; }, release() { down = false; },
     get busy() { return bolts.length + gusts.length; },
+    /** Whatever is being cast or is in the air comes to nothing (the world is being put back). */
+    reset() { bolts.length = 0; gusts.length = 0; if (channel) { channel = false; blast.cancel(); } if (tether) { tether = false; hole.release(); } if (leash) { leash = false; twister.release(); } cleave?.clear(); down = false; hold = 0; cooldown = 0.4; flash.power = 0; shock.power = 0; },
     /** How bright the last burst still is to the eye, 0 to 1. */
     get glare() { return flash.power * flash.power * Math.max(0, 1 - Math.hypot(flash.x - camera.position.x, flash.z - camera.position.z) / 50); },
-    blast, hole, twister,
+    blast, hole, twister, cleave,
     update(dt, realDt = dt) {
       const spell = SPELLS[selected], col = cols[selected];
       camera.getWorldDirection(dir);
@@ -136,6 +141,19 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
         } else if (leash) { leash = false; twister.release(); cooldown = 2.5; }
         // (its circle is on the ground from the first instant, and is gone once it has struck)
         if (leash) { power = 1.2 + 0.15 * Math.sin(U.uNow.value * 12); circle = 0.25; target = twister.base; seal = twister.mark; U.uSeal.value.z = 8; }
+        hold = 0;
+      } else if (spell.key === 'cleave' && cleave) {
+        // The Cleave: held, the staff draws its line across the view; let go, everything it crossed is cut (cleave.js)
+        const was = cleave.phase;
+        cleave.hold(down && (cooldown <= 0 || cleave.phase !== 'idle'), camera.position, dir);
+        if (cleave.phase === 'aim') { power = 1.1; circle = 0.25; }
+        else if (cleave.phase === 'draw') {
+          power = 1.1 + 0.8 * cleave.charge; circle = 0.3 + 0.7 * cleave.charge;
+          // (light gathers at the staff's head as it draws, and is drawn out along the way it is swept)
+          const n = 30 * realDt;
+          for (let q = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); q > 0; q--) fx.spawn({ kind: 3, x: tip.x + rnd(0.04), y: tip.y + rnd(0.04), z: tip.z + rnd(0.04), vx: rnd(0.3), vy: rnd(0.3), vz: rnd(0.3), life: 0.25 + 0.2 * Math.random(), size: [0.06, 0.02], colour: [1, 0.95, 0.8] });
+        } else if (cleave.phase === 'strike') { power = 1.6; circle = 1; }
+        if (was === 'draw' && cleave.phase === 'strike') { kick = 1.5; cooldown = 0.9; }
         hold = 0;
       } else if (spell.key === 'singularity') {
         if (down && cooldown <= 0 && (tether || !hole.busy)) {
@@ -321,6 +339,7 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
       else if (target && down) lamp(0, target.x, target.y + 1, target.z, 9, spell.key === 'growth' ? [0.8, 1, 0.42] : [col.r, col.g, col.b], spell.key === 'growth' ? 0.6 : spell.pour ? 0.9 : 0.5 * charge);
       else lamp(0, 0, -999, 0, 1, [0, 0, 0], 0);
       blast.update(dt, realDt, camera.position);
+      cleave?.update(realDt);
       hole.update(dt, realDt, camera.position);
       twister.update(dt, realDt, camera.position);
       const hl = hole.light.power >= twister.light.power ? hole.light : twister.light, bl = blast.light.power >= hl.power ? blast.light : hl;
