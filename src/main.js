@@ -405,6 +405,7 @@ function warmMagic() {
   hole.warm(ahead.clone());
   twister.warm(ahead.clone().setY(world.ground(ahead.x, ahead.z)));
   time.warm();
+  world.warm?.(true);
 }
 timings.warm = [];
 for (let i = 0; i < (capture ? 3 : 6); i++) {
@@ -414,6 +415,7 @@ for (let i = 0; i < (capture ? 3 : 6); i++) {
   if (!capture) { await gpuDone(); say('Letting the light in'); await turn(); }
   timings.warm.push(Math.round(performance.now() - t));
 }
+world.warm?.(false);
 lap('first frames');
 
 let last = performance.now();
@@ -529,9 +531,9 @@ if (!capture) {
     main: () => ({
       text: net?.state.why ? `<p><b>${WHY[net.state.why] ?? 'Could not connect'}</b></p>` : '',
       lines: [
+        { do: 'sandbox', text: 'Sandbox' },
         { do: 'friend', text: 'Play a friend', off: !online },
         { do: 'quick', text: 'Quick match', off: !online },
-        { do: 'sandbox', text: 'Sandbox' },
         { do: 'practise', text: 'Practise' },
         dev && { do: 'rules', text: 'Rules', value: duel.sets[rulesKey].name },
         { do: 'controls', text: 'Controls' },

@@ -101,23 +101,152 @@ export async function createWorld({ air, scene, say, turn }) {
   const madeAt = new Float32Array(DN * DN);
   const floors = [], caps = [];
   /** A cell of the picture of the ground's height is written again, from how it was made and how far it has been moved. */
-  // (what is cut off the land and goes on its way: which block's a cell of ground was, for the grass that rides on it; and each body of blocks)
-  const rideMap = new Uint8Array(DN * DN), riding = [], RIDES = 8, capQ = new THREE.Quaternion(), capV = V(0, 0, 0), capN = V(0, 1, 0);
-  const capBody = (cap, blocks, rank) => { let n = 0, x = 0, z = 0; for (const bl of blocks) { x += bl.mid[0] * bl.cells.size; z += bl.mid[1] * bl.cells.size; n += bl.cells.size; } x /= n; z /= n; const y = cap.planeAt(x, z); return { blocks, rank, p0: V(x, y, z), p1: V(x, y, z), nrm: cap.n.clone(), v: [0, 0], vy: 0, still: 0, age: 0, rest: false, M: new THREE.Matrix4(), Mi: new THREE.Matrix4() }; };
-  // (a body is where its bed was, turned from the sheet's lie to its own and set down at p1)
-  const capPose = (cap, bd) => { capQ.setFromUnitVectors(cap.n, bd.nrm); bd.M.makeRotationFromQuaternion(capQ); capV.copy(bd.p0).applyQuaternion(capQ); bd.M.setPosition(bd.p1.x - capV.x, bd.p1.y - capV.y, bd.p1.z - capV.z); bd.Mi.copy(bd.M).invert(); for (const bl of bd.blocks) { bl.mesh.matrix.copy(bd.M); bl.mesh.matrixWorldNeedsUpdate = true; U.uRide.value[bl.id - 1].copy(bd.M); } };
-  // (its top at a place, for feet at a height: nothing where there is none of it, or where it is overhead and can be walked under)
-  const capW = V(0, 0, 0);
+  // ---- what is cut off the land and goes on its way (cap, slide) ----
+  // A block is columns of earth over cells of the ground as it was made: for each cell how thick (cells), how far its
+  // underside is above the flat underside its cut gave it (b), and how far its top is below the turf (d: 0 is turf).
+  // A body is blocks that move as one stiff thing. rideMap says which block the grass of a cell rides on.
+  const rideMap = new Uint8Array(DN * DN), riding = [], RIDES = 16, capQ = new THREE.Quaternion(), capV = V(0, 0, 0), capN = V(0, 1, 0), capW = V(0, 0, 0);
+  let capRank = 0;
+  const cellXZ = (c) => { const i = c % DN; return [MAP.x0 + (i + 0.5) * DCELL, MAP.z0 + ((c - i) / DN + 0.5) * DCELL]; };
+  // (a new body lies where its cut put it; one made `from` another, broken or cut off it, begins as that one lies now)
+  const capBody = (cap, blocks, rank, from) => {
+    let n = 0, x = 0, z = 0; for (const bl of blocks) { x += bl.mid[0] * bl.cells.size; z += bl.mid[1] * bl.cells.size; n += bl.cells.size; } x /= Math.max(1, n); z /= Math.max(1, n);
+    const p0 = V(x, cap.planeAt(x, z), z), q0 = from ? from.q.clone() : new THREE.Quaternion(), p1 = from ? p0.clone().applyMatrix4(from.M) : p0.clone(), n0 = cap.n.clone().applyQuaternion(q0);
+    return { blocks, rank, p0, p1, at0: p1.clone(), q0, n0, q: q0.clone(), nrm: n0.clone(), v: [0, 0], vy: 0, still: 0, age: 0, rest: false, M: new THREE.Matrix4(), Mi: new THREE.Matrix4() };
+  };
+  const capPose = (cap, bd) => {
+    bd.q.setFromUnitVectors(bd.n0, bd.nrm).multiply(bd.q0); bd.M.makeRotationFromQuaternion(bd.q); capV.copy(bd.p0).applyQuaternion(bd.q);
+    bd.M.setPosition(bd.p1.x - capV.x, bd.p1.y - capV.y, bd.p1.z - capV.z); bd.Mi.copy(bd.M).invert();
+    for (const bl of bd.blocks) { bl.mesh.matrix.copy(bd.M); bl.mesh.matrixWorldNeedsUpdate = true; if (bl.id) U.uRide.value[bl.id - 1].copy(bd.M); }
+  };
+  // (how far a body's top is above its flat underside at a place given in cells: smooth from cell to cell, as its mesh is)
+  const thickAt = (blocks, fx, fz) => {
+    const i = Math.floor(fx - 0.5), j = Math.floor(fz - 0.5), u = fx - 0.5 - i, w = fz - 0.5 - j; let sum = 0, any = false;
+    for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) { const c = (j + dj) * DN + i + di; for (const bl of blocks) { const t = bl.cells.get(c); if (t !== undefined) { any = true; sum += (di ? u : 1 - u) * (dj ? w : 1 - w) * (t + (bl.b.get(c) ?? 0)); break; } } }
+    return any ? sum : null;
+  };
+  // (a body's top over a place, and its underside there)
+  const bodyTop = (bd, x, z, step = false) => {
+    const yb = bd.p1.y - (bd.nrm.x * (x - bd.p1.x) + bd.nrm.z * (z - bd.p1.z)) / bd.nrm.y;
+    capW.set(x, yb, z).applyMatrix4(bd.Mi);
+    const fx = (capW.x - MAP.x0) / DCELL, fz = (capW.z - MAP.z0) / DCELL; let best = null;
+    if (step) { const c = Math.floor(fz) * DN + Math.floor(fx); for (const bl of bd.blocks) { const t = bl.cells.get(c); if (t !== undefined && t + (bl.b.get(c) ?? 0) >= 0.15) best = yb + (t + (bl.b.get(c) ?? 0)) / bd.nrm.y; } }
+    else { const h = thickAt(bd.blocks, fx, fz); if (h !== null && h >= 0.15) best = yb + h / bd.nrm.y; }
+    return best === null ? null : [best, yb];
+  };
+  // (the top of whatever of it is at a place, for feet at a height: nothing where there is none, or where it is overhead and can be walked under)
   const capTop = (x, z, y) => {
     let best = null;
-    for (const cp of caps) for (const bd of cp.bodies) {
-      const yb = bd.p1.y - (bd.nrm.x * (x - bd.p1.x) + bd.nrm.z * (z - bd.p1.z)) / bd.nrm.y;
-      if (y !== undefined && yb > y + 1.8) continue;
-      capW.set(x, yb, z).applyMatrix4(bd.Mi);
-      const c = Math.floor(((capW.z - MAP.z0) / MAP.size) * DN) * DN + Math.floor(((capW.x - MAP.x0) / MAP.size) * DN);
-      for (const bl of bd.blocks) { const t = bl.cells.get(c); if (t === undefined || t < 0.15) continue; const top = yb + t / bd.nrm.y; if (best === null || top > best) best = top; }
-    }
+    for (const cp of caps) for (const bd of cp.bodies) { const r = bodyTop(bd, x, z); if (!r || (y !== undefined && r[1] > y + 1.8)) continue; if (best === null || r[0] > best) best = r[0]; }
     return best;
+  };
+  // (a block's shape, from its columns: a top, an underside, and at its edges the top brought down to the underside over one cell)
+  const capGeo = (cells, bm, dm, planeAt, n) => {
+    const index = new Map(), pos = [], nor = [], th = [], face = [], tri = [], quads = new Set();
+    const high = (c, own) => { const t = cells.get(c); if (t === undefined) return own; const [x, z] = cellXZ(c); return planeAt(x, z) + (bm.get(c) ?? 0) + t; };
+    const vert = (i, j, top, edge = false) => {
+      const key = (j * DN + i) * 4 + (top ? 1 : 0) + (edge ? 2 : 0);
+      let v = index.get(key);
+      if (v !== undefined) return v;
+      const c = j * DN + i, [x, z] = cellXZ(c), y = planeAt(x, z), has = cells.has(c);
+      let t = cells.get(c) ?? 0, b = bm.get(c) ?? 0, d = dm.get(c) ?? 0;
+      if (!has) for (const o of [c + 1, c - 1, c + DN, c - DN, c + DN + 1, c + DN - 1, c - DN + 1, c - DN - 1]) if (cells.has(o)) { b = bm.get(o) ?? 0; d = (dm.get(o) ?? 0) + cells.get(o); break; }
+      v = pos.length / 3; index.set(key, v);
+      pos.push(x, y + b + (top ? t : 0), z);
+      const turf = top && has && d === 0 && !edge;
+      th.push(top ? (turf ? t : d) : d + t); face.push(turf ? 1 : 0);
+      if (top && has) { const own = y + b + t, hx = (high(c + 1, own) - high(c - 1, own)) / (2 * DCELL), hz = (high(c + DN, own) - high(c - DN, own)) / (2 * DCELL), l = Math.hypot(hx, 1, hz); nor.push(-hx / l, 1 / l, -hz / l); } else if (top) nor.push(n.x, n.y, n.z); else nor.push(-n.x, -n.y, -n.z);
+      return v;
+    };
+    for (const c of cells.keys()) { const i = c % DN, j = (c - i) / DN; for (const [qi, qj] of [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]) quads.add(qj * DN + qi); }
+    for (const k of quads) {
+      const i = k % DN, j = (k - i) / DN;
+      // (a square at its edge, with a corner that is not of it, is the face it was cut or broken by: earth)
+      const edge = !cells.has(k) || !cells.has(k + 1) || !cells.has(k + DN) || !cells.has(k + DN + 1);
+      const a = vert(i, j, true, edge), b2 = vert(i + 1, j, true, edge), c = vert(i, j + 1, true, edge), d = vert(i + 1, j + 1, true, edge);
+      tri.push(a, c, b2, b2, c, d);
+      const e = vert(i, j, false), f = vert(i + 1, j, false), g = vert(i, j + 1, false), h = vert(i + 1, j + 1, false);
+      tri.push(e, f, g, f, h, g);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('aThick', new THREE.Float32BufferAttribute(th, 1)); geo.setAttribute('aFace', new THREE.Float32BufferAttribute(face, 1));
+    geo.setIndex(tri);
+    return geo;
+  };
+  const capSome = (bl) => { let q = 0, x = 0, z = 0; bl.some = []; for (const c of bl.cells.keys()) { const [cx, cz] = cellXZ(c); x += cx; z += cz; if (q++ % 5 === 0) bl.some.push([cx, cz]); } bl.mid = [x / Math.max(1, bl.cells.size), z / Math.max(1, bl.cells.size)]; };
+  const capRemesh = (cap, bl) => { const old = bl.mesh.geometry; bl.mesh.geometry = capGeo(bl.cells, bl.b, bl.d, cap.planeAt, cap.n); old.dispose(); capSome(bl); };
+  // (a block is no more: its mesh, its number, and the grass that rode on it)
+  const capGone = (bl) => { group.remove(bl.mesh); bl.mesh.geometry.dispose(); for (const c of bl.cells.keys()) if (bl.id && rideMap[c] === bl.id) { rideMap[c] = 0; show(c); } if (bl.id) { riding[bl.id] = false; U.uRide.value[bl.id - 1].identity(); bl.id = 0; } bl.cells = new Map(); };
+  // (a cut, and all that was cut from what it cut, put away: reset, and time wound back past it)
+  const capDrop = (cap) => { for (const k of cap.kids) capDrop(k); for (const bl of cap.blocks) capGone(bl); cap.dead = true; const q = caps.indexOf(cap); if (q >= 0) caps.splice(q, 1); U.tHeight.value.needsUpdate = true; };
+  /**
+   * The Cleave's sheet through blocks that were cut before: each one it passes through is cut again. What of a block
+   * is above the sheet becomes a block of its own, in the same frame as the one it came off and lying as that one
+   * lies, which then goes on its way as any cut piece does; what is below keeps a flat cut top. Says how many.
+   */
+  const capRecut = ({ eye, n, d0, e1, e2, theta, reach, slide }) => {
+    let made = 0;
+    const flat = Math.hypot(slide.x, slide.z) || 1;
+    for (const cp of [...caps]) {
+      if (cp.phase === 'hang') continue;
+      for (const bd of [...cp.bodies]) for (const bl of [...bd.blocks]) {
+        // the sheet, as it lies in this block's own frame
+        const nh = n.clone().applyQuaternion(capQ.copy(bd.q).invert());
+        if (nh.y < 0.25) continue;
+        capV.setFromMatrixPosition(bd.M);
+        const dh = d0 - n.dot(capV), sheet = (x, z) => (dh - nh.x * x - nh.z * z) / nh.y, planeAt = cp.planeAt;
+        const stay = new Map(), go = new Map(); let split = 0, most = 0, turf = false;
+        for (const [c, t] of bl.cells) {
+          const [x, z] = cellXZ(c), ref = planeAt(x, z), b = bl.b.get(c) ?? 0, d = bl.d.get(c) ?? 0, h = sheet(x, z) - ref;
+          capW.set(x, ref + b + t * 0.5, z).applyMatrix4(bd.M);
+          const vx = capW.x - eye.x, vy = capW.y - eye.y, vz = capW.z - eye.z, a = Math.atan2(vx * e2.x + vy * e2.y + vz * e2.z, vx * e1.x + vy * e1.y + vz * e1.z);
+          if (Math.hypot(vx, vy, vz) > reach || a < -0.03 || a > theta + 0.03 || h >= b + t - 0.05) { stay.set(c, [t, b, d]); continue; }
+          if (d === 0) turf = true;
+          if (h <= b + 0.05) { go.set(c, [t, Math.max(0, b - h), d]); most = Math.max(most, t); continue; }
+          split++; stay.set(c, [h - b, b, d + (b + t - h)]); go.set(c, [b + t - h, 0, d]); most = Math.max(most, b + t - h);
+        }
+        if (split < 12 || go.size < 40 || most < 0.5 || stay.size < 12) continue;
+        let id = 0;
+        if (turf) { for (let k = 1; k <= RIDES; k++) if (!riding[k]) { id = k; break; } if (!id) continue; riding[id] = true; }
+        // what stays, with its flat new top
+        bl.cells = new Map(); bl.b = new Map(); bl.d = new Map();
+        for (const [c, [t, b, d]] of stay) { bl.cells.set(c, t); if (b) bl.b.set(c, b); if (d) bl.d.set(c, d); }
+        capRemesh(cp, bl);
+        // what goes, and takes its grass with it
+        const kid = { cells: new Map(), b: new Map(), d: new Map(), id, un: 0, unf: 0, some: [], mid: [0, 0] };
+        for (const [c, [t, b, d]] of go) { kid.cells.set(c, t); if (b) kid.b.set(c, b); if (d) kid.d.set(c, d); else if (id) { rideMap[c] = id; show(c); } }
+        const root = cp.root ?? cp;
+        const kc = { n: nh, planeAt: sheet, way: [slide.x / flat, slide.z / flat], steep: Math.sqrt(Math.max(0, 1 - n.y * n.y)), t: 0, phase: 'hang', blocks: [kid], bodies: [], kids: [], root, most, dead: false };
+        kid.mesh = new THREE.Mesh(capGeo(kid.cells, kid.b, kid.d, sheet, nh), capMat);
+        kid.mesh.frustumCulled = false; kid.mesh.castShadow = true; kid.mesh.receiveShadow = false; kid.mesh.matrixAutoUpdate = false;
+        group.add(kid.mesh); capSome(kid);
+        kc.bodies.push(capBody(kc, [kid], 2e9 + capRank++, bd)); capPose(kc, kc.bodies[0]);
+        root.kids.push(kc); caps.push(kc);
+        U.tHeight.value.needsUpdate = true;
+        made++;
+      }
+    }
+    return made;
+  };
+  /** Whatever of a block is within a blast is gone (dig): the blast and its dust are what hide the block's shape changing. */
+  const capBite = (x, z, r) => {
+    const rr = (0.8 * r) ** 2;
+    for (const cp of [...caps]) {
+      if (cp.phase === 'hang') continue;
+      for (const bd of [...cp.bodies]) for (const bl of [...bd.blocks]) {
+        let gone = 0;
+        for (const [c, t] of [...bl.cells]) {
+          const [cx, cz] = cellXZ(c); capW.set(cx, cp.planeAt(cx, cz) + (bl.b.get(c) ?? 0) + t, cz).applyMatrix4(bd.M);
+          if (((capW.x - x) ** 2 + (capW.z - z) ** 2) / rr > 1 + 0.35 * (noise(cx * 0.7, cz * 0.7) - 0.5)) continue;
+          bl.cells.delete(c); bl.b.delete(c); bl.d.delete(c); gone++;
+          if (bl.id && rideMap[c] === bl.id) { rideMap[c] = 0; show(c); }
+        }
+        if (!gone) continue;
+        if (bl.cells.size < 30) { capGone(bl); bd.blocks.splice(bd.blocks.indexOf(bl), 1); if (!bd.blocks.length) cp.bodies.splice(cp.bodies.indexOf(bd), 1); } else capRemesh(cp, bl);
+        U.tHeight.value.needsUpdate = true;
+      }
+    }
   };
   const show = (c) => { heightData[c * 4 + 3] = THREE.DataUtils.toHalfFloat(rideMap[c]); heightData[c * 4] = THREE.DataUtils.toHalfFloat(madeAt[c] + dugMap[c]); heightData[c * 4 + 1] = THREE.DataUtils.toHalfFloat(dugMap[c]); heightData[c * 4 + 2] = THREE.DataUtils.toHalfFloat(bareMap[c]); };
   // The trees magic can touch: where each is, the boughs of its crown, and what has happened to it. (0 is no tree.)
@@ -736,6 +865,7 @@ export async function createWorld({ air, scene, say, turn }) {
      * it. It is put back with the rest (`unbare`), last dug first.
      */
     dig(x, z, r, depth, { lip = 0.17 * depth, rays = 1 } = {}) {
+      if (caps.length) capBite(x, z, r);
       const at = (v, o) => Math.floor(((v - o) / MAP.size) * DN), far = r * 2.4, sd = x * 0.37 + z * 0.73;
       const kept = { k: [], was: [], dug: { c: [], was: [], bare: [] }, box: [x - far, z - far, x + far, z + far] };
       (kindMap.bares ??= []).push(kept);
@@ -818,7 +948,11 @@ export async function createWorld({ air, scene, say, turn }) {
     cap({ eye, n, e1, e2, theta, reach, slide }) {
       if (n.y < 0.3) return false;
       const d0 = n.dot(eye), planeAt = (x, z) => (d0 - n.x * x - n.z * z) / n.y, at = (v, o) => Math.floor(((v - o) / MAP.size) * DN);
-      const i0 = Math.max(1, at(eye.x - reach, MAP.x0)), i1 = Math.min(DN - 2, at(eye.x + reach, MAP.x0)), j0 = Math.max(1, at(eye.z - reach, MAP.z0)), j1 = Math.min(DN - 2, at(eye.z + reach, MAP.z0));
+      // (blocks cut before are cut again, before the land is: so that what this cut takes off the land is not cut by it twice)
+      const recut = capRecut({ eye, n, d0, e1, e2, theta, reach, slide });
+      // (only the hill is looked over, since only the hill is cut: looking over all the stroke could reach took as long as the cut)
+      const hr = HILL[2] + 3;
+      const i0 = Math.max(1, at(eye.x - reach, MAP.x0), at(HILL[0] - hr, MAP.x0)), i1 = Math.min(DN - 2, at(eye.x + reach, MAP.x0), at(HILL[0] + hr, MAP.x0)), j0 = Math.max(1, at(eye.z - reach, MAP.z0), at(HILL[1] - hr, MAP.z0)), j1 = Math.min(DN - 2, at(eye.z + reach, MAP.z0), at(HILL[1] + hr, MAP.z0));
       const all = new Map();
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const c = j * DN + i, x = MAP.x0 + (i + 0.5) * DCELL, z = MAP.z0 + (j + 0.5) * DCELL, y = planeAt(x, z), t = madeAt[c] + dugMap[c] - y;
@@ -840,7 +974,7 @@ export async function createWorld({ air, scene, say, turn }) {
         let top = 0; for (const t of cells.values()) top = Math.max(top, t);
         if (cells.size >= 80 && top >= 1.4) pieces.push(cells);
       }
-      if (!pieces.length) return false;
+      if (!pieces.length) return recut ? { recut } : false;
       let told = null;
       const flat = Math.hypot(slide.x, slide.z) || 1, way = [slide.x / flat, slide.z / flat];
       const xz = (c) => { const i = c % DN; return [MAP.x0 + (i + 0.5) * DCELL, MAP.z0 + ((c - i) / DN + 0.5) * DCELL]; };
@@ -901,7 +1035,7 @@ export async function createWorld({ air, scene, say, turn }) {
           let q = 0, bx = 0, bz = 0;
           for (const c of cells.keys()) { const [x, z] = xz(c); bx += x; bz += z; if (q++ % 5 === 0) some.push([x, z]); rideMap[c] = id; }
           riding[id] = true;
-          blocks.push({ id, mesh, cells, some, mid: [bx / cells.size, bz / cells.size], un: 0 });
+          blocks.push({ id, mesh, cells, b: new Map(), d: new Map(), some, mid: [bx / cells.size, bz / cells.size], un: 0, unf: 0 });
         }
         // ---- the land under it: lowered to the sheet, bare. Its grass is not taken away: it rides on the blocks (rideMap) ----
         const kept = { k: [], was: [], dug: { c: [], was: [], bare: [] }, box: [MAP.x0 + lo[0] * DCELL - 2, MAP.z0 + lo[1] * DCELL - 2, MAP.x0 + (hi[0] + 1) * DCELL + 2, MAP.z0 + (hi[1] + 1) * DCELL + 2] };
@@ -910,11 +1044,8 @@ export async function createWorld({ air, scene, say, turn }) {
         dugAny = true;
         U.tHeight.value.needsUpdate = true;
         const cap = {
-          n: n.clone(), planeAt, way, steep: Math.sqrt(Math.max(0, 1 - n.y * n.y)), t: 0, phase: 'hang', blocks, bodies: [], rank: 0, most, mid: [mx / thick.size, mz / thick.size], dead: false,
-          drop() {
-            for (const bl of blocks) { group.remove(bl.mesh); bl.mesh.geometry.dispose(); riding[bl.id] = false; U.uRide.value[bl.id - 1].identity(); for (const c of bl.cells.keys()) { rideMap[c] = 0; show(c); } }
-            cap.dead = true; const q = caps.indexOf(cap); if (q >= 0) caps.splice(q, 1); U.tHeight.value.needsUpdate = true;
-          },
+          n: n.clone(), planeAt, way, steep: Math.sqrt(Math.max(0, 1 - n.y * n.y)), t: 0, phase: 'hang', blocks, bodies: [], kids: [], most, mid: [mx / thick.size, mz / thick.size], dead: false,
+          drop() { capDrop(cap); },
         };
         cap.bodies.push(capBody(cap, [...blocks], 1e9));
         kept.cap = cap; caps.push(cap);
@@ -922,7 +1053,7 @@ export async function createWorld({ air, scene, say, turn }) {
         world_.onDig?.(kept.box, 2);
         told = { pieces: pieces.length, blocks: (told?.blocks ?? 0) + blocks.length, cells: (told?.cells ?? 0) + thick.size, most: Math.max(told?.most ?? 0, most), mid: cap.mid };
       }
-      return told;
+      return told ?? (recut ? { recut } : null);
     },
     /**
      * What was cut off the land goes on its way: `real` seconds by the clock on the wall (while it hangs), `dt` by the
@@ -936,60 +1067,68 @@ export async function createWorld({ air, scene, say, turn }) {
       const at = (v, o) => Math.floor(((v - o) / MAP.size) * DN);
       const dust = (x, y, z, n, big) => { if (fx) for (let i = 0; i < n; i++) fx.spawn({ kind: 2, x: x + fx.rnd(1.5), y: y + 0.3, z: z + fx.rnd(1.5), vx: fx.rnd(2), vy: 0.6 + 1.6 * Math.random(), vz: fx.rnd(2), life: 1.6 + 1.4 * Math.random(), size: big ? [1.8, 7] : [1.2, 4.5], colour: [0.5, 0.4, 0.3], alpha: 0.38, drag: 0.85 }); };
       for (const cp of [...caps]) {
-        if (cp.phase === 'done') continue;
+        if (cp.phase === 'done' || cp.dead) continue;
         moving++;
         cp.t += cp.phase === 'hang' ? real : dt;
         if (cp.phase === 'hang') {
           // (lifted off its bed quickly, and held: as what the Cleave cuts off a building is)
           const u = Math.min(1, cp.t / 0.2), e = 1 - (1 - u) ** 3, bd = cp.bodies[0];
-          bd.p1.copy(bd.p0).addScaledVector(cp.n, 0.7 * e); capPose(cp, bd);
+          if (!bd) { cp.phase = 'done'; continue; }
+          bd.p1.copy(bd.at0).addScaledVector(bd.n0, 0.7 * e); capPose(cp, bd);
           if (cp.t >= 1.0) { cp.phase = 'go'; cp.t = 0; const v0 = 2.2 + 6 * cp.steep; bd.v[0] = cp.way[0] * v0; bd.v[1] = cp.way[1] * v0; }
           continue;
         }
         let awake = 0;
         for (const bd of [...cp.bodies]) {
-          if (bd.rest) continue;
+          if (bd.rest || !bd.blocks.length) continue;
           awake++; bd.age += dt;
-          bd.p1.x += bd.v[0] * dt; bd.p1.z += bd.v[1] * dt; capPose(cp, bd);
-          // ---- what is under it: the ground, and any block that broke off before it and lies in its way ----
-          const pts = [], multi = bd.blocks.length > 1;
+          const calm = bd.settle !== undefined;
+          if (!calm) { bd.p1.x += bd.v[0] * dt; bd.p1.z += bd.v[1] * dt; }
+          capPose(cp, bd);
+          // ---- what is under it: the ground, and any block that lies still or broke off before it. What stands a metre
+          // over its underside is a wall to it: not lain on, and it stops there ----
+          const pts = [];
           let bed = 0, hits = 0;
-          for (const bl of bd.blocks) {
-            bl.un = 0;
-            for (const [x, z] of bl.some) {
-              capV.set(x, cp.planeAt(x, z), z).applyMatrix4(bd.M);
-              let g = Math.max(ground(capV.x, capV.z), WATER - 0.4);
-              for (const o of cp.bodies) {
-                if (o === bd || (!o.rest && o.rank >= bd.rank)) continue;
-                const hx = capV.x - (o.p1.x - o.p0.x), hz = capV.z - (o.p1.z - o.p0.z), c = at(hz, MAP.z0) * DN + at(hx, MAP.x0);
-                for (const ob of o.blocks) { const t = ob.cells.get(c); if (t !== undefined) g = Math.max(g, o.p1.y - (o.nrm.x * (capV.x - o.p1.x) + o.nrm.z * (capV.z - o.p1.z)) / o.nrm.y + t); }
-              }
-              // (what stands a metre over its underside is a wall to it, the block ahead or the land: it stops there, and does not climb it)
-              if (g > capV.y + 1.0) { if ((capV.x - bd.p1.x) * bd.v[0] + (capV.z - bd.p1.z) * bd.v[1] > 0) hits++; g = capV.y; }
-              const held = g >= capV.y - 0.5;
-              if (!held) bl.un++;
-              const ci = at(capV.x, MAP.x0), cj = at(capV.z, MAP.z0);
-              if (ci >= 0 && cj >= 0 && ci < DN && cj < DN && bareMap[cj * DN + ci] > 0.5) bed++;
-              pts.push([capV.x - bd.p1.x, capV.z - bd.p1.z, g, held]);
-            }
+          for (let bi = 0; bi < bd.blocks.length; bi++) for (const [x, z] of bd.blocks[bi].some) {
+            capV.set(x, cp.planeAt(x, z), z).applyMatrix4(bd.M);
+            const X = capV.x, Y = capV.y, Z = capV.z, ci = at(X, MAP.x0), cj = at(Z, MAP.z0);
+            let g = Math.max(ground(X, Z), WATER - 0.4), slick = ci >= 0 && cj >= 0 && ci < DN && cj < DN && bareMap[cj * DN + ci] > 0.5, other = null;
+            for (const oc of caps) { if (oc.phase === 'hang') continue; for (const o of oc.bodies) { if (o === bd || (!o.rest && o.rank >= bd.rank)) continue; const r = bodyTop(o, X, Z, true); if (r && r[0] > g) { g = r[0]; slick = true; other = o; } } }
+            // (a block does not climb another block, though it will go a metre up the land: what of one stands over its
+            // underside is a wall to it while it is coming at it. Two that have just parted go the same way, and are not)
+            if (g > Y + (other ? 0.35 : 1.0)) { if ((X - bd.p1.x) * (bd.v[0] - (other ? other.v[0] : 0)) + (Z - bd.p1.z) * (bd.v[1] - (other ? other.v[1] : 0)) > 0.02) hits++; continue; }
+            if (slick) bed++;
+            pts.push([X - bd.p1.x, Z - bd.p1.z, g, bi]);
           }
-          // (while it is of several blocks it lies on what holds it, and the rest of it hangs; one block lies on all that is under it)
-          let use = multi ? pts.filter((p) => p[3]) : pts;
-          if (use.length < Math.max(3, 0.15 * pts.length)) use = pts;
-          let sx = 0, sz = 0, sg = 0, sxx = 0, szz = 0, sxz = 0, sxg = 0, szg = 0; const N = use.length;
-          for (const [x, z, g] of use) { sx += x; sz += z; sg += g; sxx += x * x; szz += z * z; sxz += x * z; sxg += x * g; szg += z * g; }
-          const det = sxx * (szz * N - sz * sz) - sxz * (sxz * N - sz * sx) + sx * (sxz * sz - szz * sx);
-          let a = 0, b = 0, c = sg / N;
-          if (Math.abs(det) > 1e-3) {
-            a = (sxg * (szz * N - sz * sz) - sxz * (szg * N - sz * sg) + sx * (szg * sz - szz * sg)) / det;
-            b = (sxx * (szg * N - sz * sg) - sxg * (sxz * N - sz * sx) + sx * (sxz * sg - szg * sx)) / det;
-            c = (sxx * (szz * sg - sz * szg) - sxz * (sxz * sg - szg * sx) + sxg * (sxz * sz - szz * sx)) / det;
+          // ---- how it would lie there. A plane through what is under it, twice: plainly, and leaning on what is highest
+          // (so it lies on its bed with its end in the air). It lies the second way while its middle is held up, and the
+          // first when it is not: then it tips. Both are settled by where it is alone, so it cannot hunt between them ----
+          const fit = (w) => {
+            let s1 = 0, sx = 0, sz = 0, sg = 0, sxx = 0, szz = 0, sxz = 0, sxg = 0, szg = 0;
+            for (let i = 0; i < pts.length; i++) { const k = w ? w[i] : 1, x = pts[i][0], z = pts[i][1], g = pts[i][2]; s1 += k; sx += k * x; sz += k * z; sg += k * g; sxx += k * x * x; szz += k * z * z; sxz += k * x * z; sxg += k * x * g; szg += k * z * g; }
+            const det = sxx * (szz * s1 - sz * sz) - sxz * (sxz * s1 - sz * sx) + sx * (sxz * sz - szz * sx);
+            if (Math.abs(det) < 1e-6) return [0, 0, sg / Math.max(1e-6, s1)];
+            return [(sxg * (szz * s1 - sz * sz) - sxz * (szg * s1 - sz * sg) + sx * (szg * sz - szz * sg)) / det, (sxx * (szg * s1 - sz * sg) - sxg * (sxz * s1 - sz * sx) + sx * (sxz * sg - szg * sx)) / det, (sxx * (szz * sg - sz * szg) - sxz * (sxz * sg - szg * sx) + sxg * (sxz * sz - szz * sx)) / det];
+          };
+          let a = 0, b = 0, c = bd.p1.y - 1;
+          for (const bl of bd.blocks) bl.unf = 0;
+          if (pts.length >= 3) {
+            const plain = fit(null);
+            let lean = plain;
+            for (let pass = 0; pass < 2; pass++) lean = fit(pts.map(([x, z, g]) => Math.exp(1.5 * Math.max(-4, Math.min(2, g - (lean[0] * x + lean[1] * z + lean[2]))))));
+            let far = 0; for (const [x, z] of pts) far = Math.max(far, x * x + z * z);
+            let near = 0, under = 0; for (const [x, z, g] of pts) if (x * x + z * z < 0.12 * far) { near++; under += g - (lean[0] * x + lean[1] * z + lean[2]); }
+            [a, b, c] = !near || under / near > -0.6 ? lean : plain;
+            const tilt = Math.hypot(a, b); if (tilt > 1.2) { a *= 1.2 / tilt; b *= 1.2 / tilt; }
+            // (set down on the highest of what is under it)
+            let lift = -1e9; for (const [x, z, g] of pts) lift = Math.max(lift, g - (a * x + b * z + c));
+            c += lift - 0.05;
+            // (how much of each block has nothing under it)
+            const cnt = bd.blocks.map(() => 0), un = bd.blocks.map(() => 0);
+            for (const [x, z, g, bi] of pts) { cnt[bi]++; if (g < a * x + b * z + c - 0.5) un[bi]++; }
+            bd.blocks.forEach((bl, bi) => { bl.unf = cnt[bi] ? un[bi] / cnt[bi] : 0; });
           }
-          const tilt = Math.hypot(a, b); if (tilt > 1.2) { a *= 1.2 / tilt; b *= 1.2 / tilt; }
-          let lift = -1e9; for (const [x, z, g] of pts) lift = Math.max(lift, g - (a * x + b * z + c));
-          if (lift > 0.05) c += lift - 0.05;
           capN.set(-a, 1, -b).normalize();
-          const off = bd.nrm.angleTo(capN);
           bd.nrm.lerp(capN, 1 - Math.exp(-6 * dt)).normalize();
           // ---- it falls to that, or is lifted onto it ----
           let grounded = true;
@@ -1000,46 +1139,63 @@ export async function createWorld({ air, scene, say, turn }) {
               bd.p1.y = c; bd.vy = 0;
             }
           } else { bd.p1.y += Math.min(c - bd.p1.y, 8 * dt); bd.vy = 0; }
-          // ---- and goes as the ground under it slopes: easily on the fresh cut, hardly on turf ----
+          // ---- and goes as what is under it slopes: easily on a fresh cut, hardly on turf ----
           let sp = Math.hypot(bd.v[0], bd.v[1]);
-          if (grounded) {
+          if (grounded && !calm) {
             const mu = 0.42 - 0.32 * (bed / Math.max(1, pts.length)), fr = mu * 9.8 * bd.nrm.y, ax = 9.8 * bd.nrm.y * bd.nrm.x, az = 9.8 * bd.nrm.y * bd.nrm.z;
             if (sp < 0.2 && Math.hypot(ax, az) <= fr) { bd.v[0] = bd.v[1] = 0; sp = 0; } else {
               bd.v[0] += ax * dt; bd.v[1] += az * dt; sp = Math.hypot(bd.v[0], bd.v[1]);
               const k = sp > 0 ? Math.min(16, Math.max(0, sp - fr * dt)) / sp : 0; bd.v[0] *= k; bd.v[1] *= k; sp *= k;
             }
           }
-          if (hits >= 3) { bd.v[0] = bd.v[1] = 0; sp = 0; }
+          if (hits >= 3 || calm) { bd.v[0] = bd.v[1] = 0; sp = 0; }
           // (earth and dust shaken off it as it goes)
-          if (sp > 0.5 && Math.random() < 6 * dt * bd.blocks.length) { const bl = bd.blocks[Math.floor(Math.random() * bd.blocks.length)], [x, z] = bl.some[Math.floor(Math.random() * bl.some.length)]; capV.set(x, cp.planeAt(x, z), z).applyMatrix4(bd.M); dust(capV.x, capV.y, capV.z, 1, false); }
+          if (sp > 0.5 && Math.random() < 6 * dt * bd.blocks.length) { const bl = bd.blocks[Math.floor(Math.random() * bd.blocks.length)], s = bl.some[Math.floor(Math.random() * bl.some.length)]; if (s) { capV.set(s[0], cp.planeAt(s[0], s[1]), s[1]).applyMatrix4(bd.M); dust(capV.x, capV.y, capV.z, 1, false); } }
           // ---- the block at an end with little left under it breaks off, and is a body of its own ----
-          if (multi && grounded) {
+          if (bd.blocks.length > 1 && grounded && !calm) {
             for (const bl of [bd.blocks[bd.blocks.length - 1], bd.blocks[0]]) {
-              if (bd.blocks.length < 2 || bl.un / bl.some.length < 0.55) continue;
-              const nw = capBody(cp, [bl], cp.rank++);
-              nw.nrm.copy(bd.nrm); nw.p1.copy(nw.p0).applyMatrix4(bd.M); nw.v[0] = bd.v[0]; nw.v[1] = bd.v[1]; nw.vy = bd.vy;
+              if (bl.unf < 0.55) continue;
+              const nw = capBody(cp, [bl], capRank++, bd);
+              nw.v[0] = bd.v[0]; nw.v[1] = bd.v[1]; nw.vy = bd.vy;
               bd.blocks.splice(bd.blocks.indexOf(bl), 1);
-              const left = capBody(cp, bd.blocks, bd.rank); left.p1.copy(left.p0).applyMatrix4(bd.M); bd.p0.copy(left.p0); bd.p1.copy(left.p1);
+              const left = capBody(cp, bd.blocks, bd.rank, bd);
+              bd.p0.copy(left.p0); bd.p1.copy(left.p1); bd.at0.copy(left.at0); bd.q0.copy(left.q0); bd.n0.copy(left.n0); bd.nrm.copy(left.nrm);
               cp.bodies.push(nw); capPose(cp, nw); capPose(cp, bd);
               for (let i = 0; i < bl.some.length; i += 3) { capV.set(bl.some[i][0], cp.planeAt(bl.some[i][0], bl.some[i][1]), bl.some[i][1]).applyMatrix4(nw.M); dust(capV.x, capV.y, capV.z, 1, true); }
               heave?.(nw.p1.x, nw.p1.z, 2.5, { sods: 2, clods: 6, power: 0.6 });
               break;
             }
           }
-          // ---- at rest it stays what it is, a block lying on the land: stood on and not walked through (capTop), the land under it untouched ----
-          bd.still = grounded && sp < 0.05 && off < 0.03 ? bd.still + dt : 0;
-          if (bd.still > 0.5 || bd.age > 16) {
-            bd.rest = true; bd.v[0] = bd.v[1] = 0;
-          }
+          // ---- once it has all but stopped it is let settle, and then it sleeps: a block at rest is never worked out again ----
+          bd.still = grounded && sp < 0.08 ? bd.still + dt : 0;
+          if (!calm && (bd.still > 0.35 || bd.age > 14)) { bd.settle = 0.7; bd.v[0] = bd.v[1] = 0; }
+          if (calm) { bd.settle -= dt; if (bd.settle <= 0 && (grounded || bd.age > 17)) bd.rest = true; }
           capPose(cp, bd);
         }
         if (!awake) cp.phase = 'done';
       }
       return moving;
     },
+    /** For looking at it from outside: where each body of blocks is, and whether it sleeps. */
+    capState() { return caps.flatMap((cp) => cp.bodies.map((bd) => ({ at: [bd.p1.x, bd.p1.y, bd.p1.z], lie: [bd.nrm.x, bd.nrm.y, bd.nrm.z], rest: bd.rest, blocks: bd.blocks.length, cells: bd.blocks.reduce((s, bl) => s + bl.cells.size, 0), phase: cp.phase, cut: cp.root ? 2 : 1 }))); },
     /** How far the ground at a place has been moved from how it was made (m): below 0 dug, above 0 heaped. */
     dugAt,
     onHill,
+    /**
+     * A speck of what the Cleave cuts off the land, drawn while the game loads (under the ground, where nobody sees it),
+     * with its shadow: a card builds a thing the first time it draws it, and for this that was the first cut on the hill,
+     * a tenth of a second with the picture stopped.
+     */
+    warm(on) {
+      if (on && !world_.speck) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.02, 0, 0, 0, 0, 0.02], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+        g.setAttribute('aThick', new THREE.Float32BufferAttribute([1, 1, 1], 1)); g.setAttribute('aFace', new THREE.Float32BufferAttribute([1, 0, 1], 1));
+        const m = world_.speck = new THREE.Mesh(g, capMat);
+        m.frustumCulled = false; m.castShadow = true; m.receiveShadow = false; m.position.set(HOME[0], -40, HOME[1]);
+        group.add(m);
+      } else if (!on && world_.speck) { group.remove(world_.speck); world_.speck.geometry.dispose(); world_.speck = null; }
+    },
     /** Feet are kept out of what was cut off the land where its face is too high to step up: put back where they last stood clear. */
     capBlock(f) {
       if (!caps.length) return;

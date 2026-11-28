@@ -14,7 +14,8 @@ Staff magic in a painted meadow, in two ways.
   back of time, and the Cleave, a line drawn across the view that cuts everything along it; a hamlet whose
   buildings and trees really come apart; and ground that breaks with them: an explosion leaves a crater that stones come to rest in, the Cleave
   leaves a small ravine where it meets the meadow, and on the hill at the north end it takes the whole top off:
-  that slides away with its grass still on it and breaks into blocks that can be climbed. R puts it all back.
+  that slides away with its grass still on it and breaks into blocks that can be climbed,
+  cut again and blasted. R puts it all back.
 
 The world is drawn by code: there are no models or textures in it. What is painted or recorded: the spell
 medallions and the frame of the life bar, the wizard every player is seen as, the title's music, and recordings laid
