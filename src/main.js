@@ -10,6 +10,7 @@
 //   ?calm          the other wizard begins calm: he moves and never attacks
 //   ?asleep        he begins still: he stands where he is and does nothing (T goes round: fights, calm, still)
 //   ?nowizard      no wizards: neither the one by the start nor your own
+//   ?coded         the wizard made in code (src/figure.js), even where the recorded one is here
 //   ?still         the wizard by the start stands still (for stills of him)
 //   ?first         begins seen through your own eyes, not from behind your wizard (V changes the view)
 import * as THREE from 'three';
@@ -32,6 +33,7 @@ import { createSound } from './sound.js';
 import { createTime } from './time.js';
 import { spellBar } from './hud.js';
 import { loadWizard, rehearse } from './wizard.js';
+import { portrait } from './figure.js';
 import { createDuel, RULES } from './duel.js';
 import { createNet } from './net.js';
 import { createMenu } from './menu.js';
@@ -120,13 +122,15 @@ const staff = q.has('nostaff') ? null : createStaff({ air, atlas: world.atlas })
 if (staff) { staff.resize(innerWidth / innerHeight); fitting.push(() => staff.resize(innerWidth / innerHeight)); }
 // Wizards: the figure every player is seen as. One is your own, seen only when the view is from behind him (V);
 // the other stands for another player, and for now goes through what a player does by himself, a few paces along the way.
-const wizards = q.has('nowizard') ? null : await loadWizard({ air, world, scene }).catch((e) => { console.warn('no wizard:', e?.message ?? e); return null; });
+const wizards = q.has('nowizard') ? null : await loadWizard({ air, world, scene, coded: q.has('coded') }).catch((e) => { console.warn('no wizard:', e?.message ?? e); return null; });
 // (no wizard in this copy: then there is no duel, and it is the sandbox whole, with its spells and its buildings)
 if (duelling && !wizards) {
   duelling = false;
   lack('No duel here: the wizard is not in this copy (MISSING_ASSETS.md says how to get him)');
   console.info('Duel: none, since public/people/wizard.glb is not here. MISSING_ASSETS.md in the repo says what he is and how to get him. The sandbox plays as it is.');
 }
+// (the wizard made in code has his portrait for the duel's lives painted here, not taken from the game)
+if (wizards && loadWizard.coded) document.documentElement.style.setProperty('--portrait', `url(${portrait()})`);
 const other = wizards?.make() ?? null, me = wizards?.make() ?? null;
 if (other) { const s = world.start; other.place(s.x + Math.sin(s.yaw) * 7, s.z + Math.cos(s.yaw) * 7, s.yaw + Math.PI); }
 const drill = other && !q.has('still') && !duelling ? rehearse(other, world) : null;
