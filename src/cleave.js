@@ -242,6 +242,8 @@ export function createCleave({ air, world, ruin, fx, scene, camera, heard }) {
     const down = tmp2.set(0, -1, 0).addScaledVector(nu, nu.y);
     const slide = down.length() > 0.3 ? down.normalize() : along(1, V()).sub(along(0, V())).addScaledVector(nu, -0).normalize();
     const r = ruin?.cleave?.({ eye, n: nu, e1, e2, theta, reach: REACH, slide }) ?? { welds: 0, pieces: 0, trees: 0 };
+    // (and whatever else stands in the meadow to be cut: horde.js)
+    api.onCut?.({ eye, n: nu, e1, e2, theta, reach: REACH });
     // (the sheet and the way down it, kept: what they were worked out in is used again below)
     const sheetN = nu.clone(), sheetWay = slide.clone();
     Object.assign(stats, r);
