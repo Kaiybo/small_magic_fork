@@ -1,0 +1,46 @@
+# One-shot importer: brings Small Magic v2.2.1 (the last MIT-licensed release)
+# from Patch into this repo with its full git history.
+#
+# Run it once from the Actions tab ("Run workflow"). It is safe to re-run and
+# safe to delete afterwards.
+name: Import Small Magic v2.2.1 (MIT)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_URL: https://git.patch.gg/blendi/small-magic.git
+      SOURCE_TAG: v2.2.1
+      # The commit v2.2.1 pointed at when this file was written. The import
+      # stops if the tag has moved, so nothing newer can slip in.
+      SOURCE_COMMIT: 5a8fc4bbdfa75313a2bbb36ab4ffc66a2df4c1a7
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch the pinned release from Patch
+        run: |
+          git fetch --no-tags "$SOURCE_URL" "refs/tags/$SOURCE_TAG:refs/tags/$SOURCE_TAG"
+          got="$(git rev-parse "refs/tags/$SOURCE_TAG^{commit}")"
+          if [ "$got" != "$SOURCE_COMMIT" ]; then
+            echo "::error::$SOURCE_TAG points at $got, expected $SOURCE_COMMIT. Not importing."
+            exit 1
+          fi
+
+      - name: Merge it into this branch and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --allow-unrelated-histories \
+            -m "Import Small Magic $SOURCE_TAG (MIT) from patch.gg/games/blendi/small-magic" \
+            "$SOURCE_COMMIT"
+          git push origin "HEAD:$GITHUB_REF_NAME" "refs/tags/$SOURCE_TAG"
