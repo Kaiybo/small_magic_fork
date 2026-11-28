@@ -11,6 +11,8 @@
 //   Explosion  gathered: held for some seconds until it goes by itself (blast.js). Let go sooner and it comes to nothing.
 //   Cleave  drawn: held while the staff is swept across what is to be cut, let go to cut it (cleave.js): a line, a
 //           frozen instant, and everything it crossed comes apart along it.
+//   Raise   thrown. A building climbs out of the earth where the staff points (ruin.raise): held a moment, a length
+//           of wall; longer, a watchtower; longest, a stone house. To hide behind, or to knock down.
 // Every spell is a light, and where a poured one works it draws its seal on the ground.
 import * as THREE from 'three';
 
@@ -26,6 +28,7 @@ export const SPELLS = [
   { key: 'tornado', name: 'Tornado', colour: '#8fe0e4', pour: false, sides: 9 },
   { key: 'time', name: 'Time', colour: '#ffd98a', pour: false, sides: 12 },
   { key: 'cleave', name: 'Cleave', colour: '#fff1c9', pour: false, sides: 2 },
+  { key: 'raise', name: 'Raise', colour: '#e8cf8e', pour: false, sides: 4 },
   { key: 'colossus', name: 'Colossus', colour: '#ffd27a', pour: false, sides: 10, sandbox: true },
 ].filter((s) => s.key !== 'colossus' || COLOSSUS);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -48,6 +51,8 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
   // whether one is being poured, where it lands, how wide it has spread there, whether that is water. And `heard` is
   // told of what happens at an instant (a thing thrown, a thing landing, a tree shaken).
   let heard = null;
+  // (whatever else is in the meadow to be struck: told of each burst and gust, and asked whether a bolt has met it)
+  let harmed = null, solid = null;
   const cast = { key: 'fire', holding: false, charge: 0, pour: null, target: null, spread: 0, water: false };
   const lamp = (i, x, y, z, r, c, power) => { if (power > 0.004) lit = true; U.uLamp.value[i].set(x, y, z, r); U.uLampCol.value[i].set(c[0] * power, c[1] * power, c[2] * power); };
 
@@ -75,6 +80,8 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
     Object.assign(shock, { x: p.x, z: p.z, r: 3.5 + 5.5 * big, power: 1 });
     // what is built of blocks is torn open by it
     ruin?.blast(p, 1.7 + 2.1 * big, 1 + 0.9 * big);
+    // (and whatever stands about it is burnt and thrown: horde.js)
+    harmed?.({ kind: 'fire', x: p.x, y: p.y, z: p.z, r: 2.4 + 3.2 * big, power: 1 + big });
     // it melts frost where it lands, and sets light to what will burn
     if (melt(p.x, p.z, r * 1.2) > 0) for (let i = 0; i < 10; i++) fx.spawn({ kind: 2, x: p.x + rnd(r), y: p.y + 0.5, z: p.z + rnd(r), vy: 2, life: 2, size: [0.8, 2.6], colour: [0.92, 0.95, 1], alpha: 0.4, wind: 0.6 });
     if (!onWater) fire.ignite(p.x, p.z, r, 0.6);
@@ -102,7 +109,7 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
 
   const api = {
     get selected() { return selected; }, select,
-    get cast() { return cast; }, set hear(fn) { heard = fn; },
+    get cast() { return cast; }, set hear(fn) { heard = fn; }, set harm(fn) { harmed = fn; }, set solid(fn) { solid = fn; },
     press() { down = true; }, release() { down = false; },
     get busy() { return bolts.length + gusts.length; },
     /** Whatever is being cast or is in the air comes to nothing (the world is being put back). */
@@ -194,6 +201,26 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
         } else if (channel) { channel = false; blast.cancel(); }
         if (blast.charge > 0) { power = 2.4 + 0.4 * Math.sin(U.uNow.value * 18); circle = 0.4 + 0.6 * blast.charge; target = blast.centre; seal = blast.charge; U.uSeal.value.z = 4 + 8 * blast.charge; }
         hold = 0;
+      } else if (spell.key === 'raise') {
+        // Raise: gathered while held, and let go a building climbs out of the earth where the staff points. The seal on
+        // the ground is the size of what will come up: a wall, a tower, or a house.
+        const what = charge < 0.34 ? 'wall' : charge < 0.8 ? 'tower' : 'house', size = { wall: 3.6, tower: 2.6, house: 3.4 }[what];
+        const at = !hit.none && hit.dist < 45 && !hit.water ? hit.point : null;
+        if (down && cooldown <= 0) {
+          power = 1.3 + 1.2 * charge; circle = 0.35 + 0.65 * charge;
+          if (at) { seal = 0.6 + 0.4 * charge; target = at; U.uSeal.value.z = size; }
+          const n = 30 * dt;
+          for (let q = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); q > 0; q--) fx.spawn({ kind: 4, x: tip.x + rnd(0.08), y: tip.y + rnd(0.08), z: tip.z + rnd(0.08), vx: rnd(0.4), vy: -0.3 - Math.random() * 0.4, vz: rnd(0.4), life: 0.5, size: [0.03, 0.05], colour: [0.55, 0.48, 0.36], grav: -3, drag: 1 });
+        } else if (hold > 0) {
+          hold = 0; cooldown = 0.6; kick = 0.8 + 0.6 * charge;
+          if (at) {
+            // (a wall stands across the way the staff points)
+            const across = Math.abs(dir.x) > Math.abs(dir.z) ? 'z' : 'x';
+            const r = ruin?.raise?.(what, at.x, at.z, across) ?? null;
+            if (r) { harmed?.({ kind: 'raise', x: r.x, y: at.y, z: r.z, hx: r.hx, hz: r.hz }); heard?.('wall', { what: 'up', p: at }); }
+            for (let i = 0; i < 30; i++) fx.spawn({ kind: 7, x: at.x + rnd(size * 0.7), y: at.y + 0.2, z: at.z + rnd(size * 0.7), vx: 0, vy: 1 + Math.random(), vz: 0, life: 0.6, size: [0.15, 0.25], colour: [1, 0.86, 0.55] });
+          }
+        }
       } else if (!spell.pour) {
         // gathered while the button is held, and thrown when it is let go
         if (down && cooldown <= 0) {
@@ -291,7 +318,7 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
         hold += 0;
       } else hold = 0;
 
-      cast.key = spell.key; cast.holding = (spell.key === 'fire' || spell.key === 'wind') && down && cooldown <= 0; cast.charge = cast.holding ? charge : 0;
+      cast.key = spell.key; cast.holding = (spell.key === 'fire' || spell.key === 'wind' || spell.key === 'raise') && down && cooldown <= 0; cast.charge = cast.holding ? charge : 0;
       cast.pour = spell.pour && down ? spell.key : null; cast.target = cast.pour && target ? target : null;
       cast.spread = spell.key === 'frost' ? 1.2 + 4.3 * (1 - Math.exp(-hold * 0.55)) : 1.4 + 4.4 * (1 - Math.exp(-hold * 0.5));
       cast.water = Boolean(cast.target) && world.ground(target.x, target.z) < world.water;
@@ -310,7 +337,7 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
         carried = b;
         const floor = Math.max(world.ground(b.p.x, b.p.z), world.water);
         const inTree = world.trees.some((t, k) => k && t.burnt < 0.9 && t.clumps.some(([x, y, z, r]) => Math.hypot(x - b.p.x, y - b.p.y, z - b.p.z) < r * 0.75));
-        if (b.p.y <= floor + 0.1 || inTree || b.life > 4 || ruin?.touches(b.p, 0.25 + 0.2 * b.big)) { if (b.p.y < floor) b.p.y = floor; burst(b.p, b.big); bolts.splice(i, 1); carried = null; }
+        if (b.p.y <= floor + 0.1 || inTree || b.life > 4 || ruin?.touches(b.p, 0.25 + 0.2 * b.big) || solid?.(b.p, 0.25 + 0.2 * b.big)) { if (b.p.y < floor) b.p.y = floor; burst(b.p, b.big); bolts.splice(i, 1); carried = null; }
       }
       let blowing = null;
       for (let i = gusts.length - 1; i >= 0; i--) {
@@ -334,6 +361,7 @@ export function createSpells({ world, air, fx, fire, staff, beam, ruin, blast, h
         }
         fire.fan(g.x, g.z, g.dx, g.dz, g.wide);
         ruin?.push(g.x, g.z, g.dx, g.dz, g.wide, 20 * fade, dt);
+        if (fade > 0.2) harmed?.({ kind: 'wind', x: g.x, y: world.ground(g.x, g.z), z: g.z, dx: g.dx, dz: g.dz, w: g.wide });
         ruin?.gust(g.x, g.z, g.dx, g.dz, g.wide, (g.wide - 4.5) / 4.5);
         blowing = { g, fade };
         if (g.t >= g.life) gusts.splice(i, 1);
