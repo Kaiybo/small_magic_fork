@@ -54,8 +54,8 @@ function glowMaterial(colour) {
 
 // her colours
 const C = {
-  skin: '#8d9ad8', skinDark: '#7682c4', hair: '#3e58cf', hairDark: '#2d40a6', robe: '#8c2650', robeTrim: '#d9d2e6',
-  under: '#7a76b0', underDark: '#625e98', bodice: '#9894c6', silver: '#d7d9e6', leaf: ['#6c9c38', '#5d8c2f', '#7fae45', '#4f7f2a'],
+  skin: '#b4b2ec', skinDark: '#9c98dc', hair: '#2443d8', hairDark: '#1a2fa0', robe: '#c42a4e', robeTrim: '#eee6f4',
+  under: '#8e86c8', underDark: '#7a70b4', bodice: '#a8a2d4', silver: '#d7d9e6', leaf: ['#6c9c38', '#5d8c2f', '#7fae45', '#4f7f2a'],
   bark: '#7a5534', barkDark: '#5a3c24', wrap: '#4c4250', boot: '#4a3e66', lips: '#6d5a9a',
 };
 
