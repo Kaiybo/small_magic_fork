@@ -19,8 +19,8 @@ Staff magic in a painted meadow, in two ways.
 
 The world is drawn by code: there are no models or textures in it. What is painted or recorded: the spell
 medallions and the frame of the life bar, the wizard every player is seen as, the title's music, and recordings laid
-over the sound. **The wizard and the recordings are not in this repo** (below); without the wizard a copy of it is
-the sandbox alone.
+over the sound. **The wizard and the recordings are not in this repo** (below); without the recorded wizard a stand-in made in
+code (`src/figure.js`) takes his place, so a fresh copy plays the duel as well as the sandbox.
 
 ![The explosion being gathered over the keep](docs/rune-circles.jpg)
 

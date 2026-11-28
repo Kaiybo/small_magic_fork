@@ -7,12 +7,14 @@
 // keys, from another player far away, or from a list of things to do.
 //
 // The figure and his moves are not in a copy of this repository (MISSING_ASSETS.md): without public/people/wizard.glb
-// there is no wizard, and the game says so in the console and goes on.
+// a wizard made in code stands in for him (src/figure.js), with the same joints and moves, and the game says so in the
+// console and goes on.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneFigure } from 'three/addons/utils/SkeletonUtils.js';
 import { AIR, GROUND } from './air.js';
 import { createHeld, GRIP } from './staff.js';
+import { makeFigure } from './figure.js';
 
 const V = () => new THREE.Vector3();
 const RAD = Math.PI / 180;
@@ -76,8 +78,13 @@ function painted(air, map) {
 }
 
 /** Loads the figure once; `make()` then stands a wizard in the world, as many times as there are players. */
-export async function loadWizard({ air, world, scene, url = './people/wizard.glb' }) {
-  const gltf = await new GLTFLoader().loadAsync(url);
+export async function loadWizard({ air, world, scene, url = './people/wizard.glb', coded = false }) {
+  const gltf = coded ? makeFigure() : await new GLTFLoader().loadAsync(url).catch((e) => {
+    console.info(`Wizard: the recorded figure is not here (${e?.message ?? e}), so one made in code stands in. MISSING_ASSETS.md in the repo says how to get the recorded one.`);
+    loadWizard.coded = true;
+    return makeFigure();
+  });
+  if (coded) loadWizard.coded = true;
   let map = null;
   gltf.scene.traverse((o) => { if (o.isMesh && o.material.map) map = o.material.map; });
   if (map) map.anisotropy = 4;
