@@ -50,7 +50,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
 
   // the physics' measures: x as the meadow's, y the meadow's z the other way about, z up; the same origin
   const ox = 0, oy = 0, oz = 0, toPhys = (p) => [p.x, -p.z, p.y];
-  const { builder: built, floors } = plan((x, z) => meadow.ground(x, z), meadow.trees, meadow.parts);
+  const { builder: built, floors, raised = [] } = plan((x, z) => meadow.ground(x, z), meadow.trees, meadow.parts);
   for (const f of floors) meadow.pave(f);
   const TILES = 2304, MAX = Math.ceil((built.pieces.length + 64 + TILES) / 256) * 256;
   const world = await World.create({ device, maxBodies: MAX, gravity: [0, 0, -GRAVITY], iterations: ITERATIONS, dt: DT });
@@ -559,6 +559,43 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   // (a tree that stood on a top the Cleave took off the land has nothing under it: it comes down as logs, going the way the top goes)
   meadow.onCap = (inCap, way) => { for (const g of groves) if (g.state === 'stand' && inCap(g.x0, g.z0)) toLogs(g, () => [way.x * 3, -way.z * 3, 1 + Math.random()]); };
 
+  // ================================================================================================ what the Raise spell calls up
+  // Buildings with no place of their own (structures.js, `raised`), waiting far off. One is called up: its welds made
+  // whole, it is set down under the ground where it is wanted, held fast, and pushed up through the earth; once it
+  // stands it is let go, to stand by its welds and its weight like any other, and to be knocked down like any other.
+  const lifts = raised.map((R) => {
+    const ks = [];
+    for (let i = R.from; i < R.to; i++) { const k = kOf.get(i); if (k !== undefined) ks.push(k); }
+    let top = 0; for (const k of ks) { const pc = s.pieces[ids[k]]; top = Math.max(top, pc.pos[2] + pc.size[2] / 2 - R.O[2]); }
+    return { ...R, ks, home: ks.map((k) => [...s.pieces[ids[k]].pos]), height: top, up: false, t: -1, when: 0, D: [0, 0, 0], at: null };
+  });
+  let raisedCount = 0;
+  /** How high the physics' own ground stands at (x, z) (the meadow's measures), or null where it has none. */
+  const landTop = (x, z) => { let t = null; for (const L of lands) if (!L.down && x >= L.x0 && x <= L.x1 && z >= L.z0 && z <= L.z1) t = Math.max(t ?? -1e9, L.top); return t; };
+  const lifting = [];
+  function lift(L, dt) {
+    L.t += dt;
+    const dur = 0.9 + L.height * 0.14, u = Math.min(1, L.t / dur), e = 1 - (1 - u) ** 3, down = (L.height + 0.4) * (1 - e);
+    L.ks.forEach((k, j) => { const h = L.home[j], body = s.bodies[ids[k]]; if (body && !cap[k]) body.set({ position: [h[0] + L.D[0], h[1] + L.D[1], h[2] + L.D[2] - down], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }); });
+    // (the earth breaks and boils up round it as it comes)
+    if (fx && u < 1) {
+      const [cx, cz] = L.at, [hx, hz] = L.half;
+      for (let q = 0; q < 6; q++) {
+        const side = Math.random() < 0.5, a = Math.random() * 2 - 1, x = cx + (side ? (Math.random() < 0.5 ? -hx : hx) : a * hx), z = cz + (side ? a * hz : (Math.random() < 0.5 ? -hz : hz)), y = meadow.ground(x, z);
+        fx.spawn({ kind: 4, x, y: y + 0.1, z, vx: fx.rnd(2), vy: 2 + 3 * Math.random(), vz: fx.rnd(2), life: 0.9 + 0.5 * Math.random(), size: [0.06, 0.1], colour: [0.33, 0.24, 0.15], grav: -8, drag: 0.6, spin: fx.rnd(8) });
+        if (q < 2) fx.spawn({ kind: 2, x, y: y + 0.4, z, vx: fx.rnd(0.6), vy: 0.6 + Math.random(), vz: fx.rnd(0.6), life: 2 + Math.random(), size: [0.8, 2.2], colour: [0.6, 0.52, 0.42], alpha: 0.32, drag: 0.7 });
+      }
+    }
+    if (u >= 1) {
+      L.t = -1;
+      // (let go as a company held at rest is let go: its welds given back what they carried, not left to take it up from nothing)
+      for (const k of L.ks) { const C = comps[compOf[k]]; if (C && !C.live) letGo(C); }
+      for (const k of L.ks) { if (cap[k]) continue; s.bodies[ids[k]]?.setFixed(false); const C = comps[compOf[k]]; if (C) C.live = true; }
+      return true;
+    }
+    return false;
+  }
+
   // ================================================================================================ the ground, broken
   // Sods and clods (structures.js): put where the ground is broken, at the height it was, and thrown. Sods are laid
   // over the place like paving that has cracked, each with a corner broken off it; clods anywhere among them.
@@ -593,6 +630,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         body.set({ position: [...own.p], rotation: [...own.q], velocity: o.vel, angularVelocity: own.ax.map((v) => v * own.spin) });
         cap[o.k] = null;
       }
+      for (let i = lifting.length - 1; i >= 0; i--) { wake(); if (lift(lifting[i], dt)) lifting.splice(i, 1); }
       if (dt > 0 && !(asleep && mendIn <= 0 && easing <= 0)) world.update(dt);
       if (renewing && dt > 0 && s.renew()) renewing = false;
       // (welds made again by the spell of time are unbreakable for a moment, then as strong as they were)
@@ -678,6 +716,9 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         body.set({ position: [pos0[k * 3], pos0[k * 3 + 1], pos0[k * 3 + 2]], rotation: [rot0[k * 4], rot0[k * 4 + 1], rot0[k * 4 + 2], rot0[k * 4 + 3]], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
         body.setFixed(true);
       }
+      // (what the Raise spell called up goes back where it waits)
+      for (const L of lifts) { L.up = false; L.used = false; L.t = -1; L.ks.forEach((k, j) => { s.pieces[ids[k]].pos = [...L.home[j]]; }); }
+      lifting.length = 0;
       const mended = s.remakeAll();
       sortOut();
       for (const C of comps) C.live = false;
@@ -808,6 +849,50 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       }
       return best.any ? best.t : null;
     },
+    /**
+     * A building is called up out of the earth at (x, z) (the meadow's measures): kind 'wall', 'tower' or 'house'; a
+     * wall stands along z if `way` is 'z', else along x. Gives back where it stands and half its size each way, or null.
+     */
+    raise(kind, x, z, way = 'x') {
+      const turned = kind === 'wall' && way === 'z', mine = lifts.filter((L) => L.kind === kind && L.across === turned);
+      if (!mine.length) return null;
+      const L = mine.find((o) => !o.up && o.t < 0) ?? mine.filter((o) => o.t < 0).sort((a, b) => a.when - b.when)[0];
+      if (!L) return null;
+      wake();
+      const [hx, hz] = [L.half[0], L.half[1]];
+      // (it stands on the physics' own ground there: as high as the highest of it under its footing)
+      let top = null;
+      for (const [u, v] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) { const t = landTop(x + u * hx, z + v * hz); if (t !== null) top = Math.max(top ?? -1e9, t); }
+      if (top === null) top = meadow.ground(x, z) - 0.1;
+      L.D = [x - L.O[0], -z - L.O[1], top + 0.015 - L.O[2]];
+      L.at = [x, z]; L.up = true; L.t = 0; L.when = ++raisedCount;
+      const cutAttr = mesh.geometry.attributes.aCut, clipAttr = mesh.geometry.attributes.aClip;
+      L.ks.forEach((k, j) => {
+        const h = L.home[j], body = s.bodies[ids[k]], pc = s.pieces[ids[k]];
+        cap[k] = null;
+        pc.pos = [h[0] + L.D[0], h[1] + L.D[1], h[2] + L.D[2]];
+        if (body) { body.setFixed(true); body.set({ position: [pc.pos[0], pc.pos[1], pc.pos[2] - L.height - 0.4], rotation: [rot0[k * 4], rot0[k * 4 + 1], rot0[k * 4 + 2], rot0[k * 4 + 3]], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }); }
+        cutAttr.setXYZW(k, 0, 0, 0, 0); clipAttr.setXYZW(k, 0, 0, 0, 0);
+      });
+      cutAttr.needsUpdate = true; clipAttr.needsUpdate = true;
+      // (its welds made whole again, now that every piece is where they would have it: those that broke, and, if it
+      // has stood before, those that held, which remember how far they had bent)
+      if (L.used) {
+        const welds = new Set(); for (const k of L.ks) for (const i of s.weldsOf[ids[k]]) welds.add(i);
+        for (let j = breaks.length - 1; j >= 0; j--) if (welds.has(breaks[j])) breaks.splice(j, 1);
+        let mended = 0;
+        for (const i of welds) { if (!s.joints[i]) { if (s.reweld(i)) mended++; } else if (s.remake(i)) mended++; }
+        if (mended) { s.holdAbout(); mendIn = Math.max(mendIn, 4); }
+      }
+      L.used = true;
+      if (!lifting.includes(L)) lifting.push(L);
+      // (whatever lies there is let go, to be pushed aside as it comes up)
+      rouse(x, -z, null, Math.max(hx, hz) + 2);
+      api.heave(x, z, Math.max(hx, hz) + 0.5, { sods: 8, clods: 18, power: 0.3, up: 0.8 });
+      return { x, z, hx, hz, height: L.height };
+    },
+    /** Which of the buildings the Raise spell calls up are up, and where. */
+    get raised() { return lifts.filter((L) => L.up).map((L) => ({ kind: L.kind, at: L.at, rising: L.t >= 0 })); },
     /** Whether a ball of radius r at p touches any block. */
     touches(p, r) {
       const pp = toPhys(p);

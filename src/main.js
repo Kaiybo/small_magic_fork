@@ -5,7 +5,8 @@
 //   ?nostaff       the staff is not drawn
 //   ?marks         a burnt patch and a frozen one by the start
 //   ?noruin        no ruin (the thing there is to break), and so no physics
-//   ?sandbox       no duel: the meadow as it was, with all eight spells and the buildings, and a wizard who rehearses
+//   ?sandbox       no duel: the meadow as it was, with all ten spells and the buildings; you are the druid (druid.js)
+//   ?horde         the horde of the dead is called at once (K calls it and sends it back)
 //   ?bot=0..1      how well the other wizard fights (0.2)
 //   ?calm          the other wizard begins calm: he moves and never attacks
 //   ?asleep        he begins still: he stands where he is and does nothing (T goes round: fights, calm, still)
@@ -39,6 +40,8 @@ import { createMusic } from './music.js';
 import { glyph, kindOf, padNow, KINDS } from './pads.js';
 import { createCleave } from './cleave.js';
 import { createGiant } from './giant.js';
+import { createDruid } from './druid.js';
+import { createHorde } from './horde.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -127,7 +130,8 @@ if (duelling && !wizards) {
   lack('No duel here: the wizard is not in this copy (MISSING_ASSETS.md says how to get him)');
   console.info('Duel: none, since public/people/wizard.glb is not here. MISSING_ASSETS.md in the repo says what he is and how to get him. The sandbox plays as it is.');
 }
-const other = wizards?.make() ?? null, me = wizards?.make() ?? null;
+// (in the sandbox you are the druid (druid.js), made in code: she is there in every copy, wizard or none)
+const other = wizards?.make() ?? null, me = duelling ? (wizards?.make() ?? null) : q.has('nowizard') ? null : createDruid({ air, world, scene });
 if (other) { const s = world.start; other.place(s.x + Math.sin(s.yaw) * 7, s.z + Math.cos(s.yaw) * 7, s.yaw + Math.PI); }
 const drill = other && !q.has('still') && !duelling ? rehearse(other, world) : null;
 if (me) me.body.visible = false;
@@ -188,6 +192,16 @@ if (sound && !capture) {
 
 if (sound && spells) spells.hear = (what, o) => sound.cue(what, o);
 
+// The horde (horde.js): skeletons that rise and come for you in waves, while it is called (K). Only in the sandbox.
+const horde = spells && !duelling ? createHorde({ air, world, scene, fx, fire, ruin, blast, hole, twister, walker, camera, sound: { cue: (what, o) => sound?.cue(what, o) } }) : null;
+if (horde) {
+  spells.harm = (e) => horde.harm(e);
+  spells.solid = (p, r) => horde.hits(p, r);
+  if (cleave) cleave.onCut = (c) => horde.cut(c);
+  addEventListener('keydown', (e) => { if (e.code === 'KeyK' && !e.repeat && begun && !paused && !deaf) horde.toggle(); });
+  if (q.has('horde')) horde.toggle(true);
+}
+
 // The duel: you and the other wizard, by the same rules.
 const duel = duelling && me && other ? createDuel({ world, air, fx, scene, camera, walker, staff, me, other, sound, dom: capture ? null : renderer.domElement, view: () => third, skill: q.has('bot') ? Math.min(1, Math.max(0, Number(q.get('bot')))) : 0.2, calm: q.has('calm') || testing, asleep: q.has('asleep'), dev, set: q.get('rules') ?? 'duel' }) : null;
 // Another player to fight, where the game is played on Patch (net.js); what the page does about it is said further down.
@@ -215,6 +229,7 @@ function resetMeadow() {
   // (the ground first, filled where it was dug: then what stands on it is put back)
   world.unbare(0);
   ruin?.reset();
+  horde?.reset();
   fire.reset();
   world.state.data.set(state0); world.state.touch();
   world.trees.forEach((t, i) => { if (!t || !woods0[i]) return; t.burnt = woods0[i][0]; t.frost = woods0[i][1]; t.burning = 0; t.warm = 0; t.shake = 0; world.treeChanged(t); });
@@ -331,6 +346,7 @@ function tick(dt) {
   // (what the Cleave cut off the land: hung by the clock on the wall, slid by the world's)
   world.slide?.(dt * pace, dt, fx, ruin?.heave);
   if (spells) spells.update(dt * pace, dt); else { blast.update(dt * pace, dt, camera.position); hole.update(dt * pace, dt, camera.position); twister.update(dt * pace, dt, camera.position); }
+  horde?.update(dt * pace, dt, spells?.cast);
   fire.step(dt * pace, camera.position);
   // (what the Cleave's blast throws is not slowed by the Cleave's own slowing of the world: by everything else, it is)
   { const cp = cleave?.pace ?? 1; fx.update(dt * pace - time.went, cp > 0.02 ? (dt * pace) / cp - time.went : dt * pace - time.went); }
@@ -359,7 +375,7 @@ function tick(dt) {
 // (the measuring tools were written for a figure seen from behind: these are the same handles on one seen from within)
 const head = new THREE.Vector3();
 const lab = window.lab = {
-  giant, THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, time, wizard: other, me, drill, duel, net, set third(v) { third = Boolean(v); }, get third() { return third; }, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
+  giant, THREE, camera, input, post, renderer, scene, timings, world, walker, clock, air, fx, fire, flames, spells, ruin, blast, hole, twister, time, wizard: other, me, drill, horde, duel, net, set third(v) { third = Boolean(v); }, get third() { return third; }, way: world.way, heightAt: world.ground, ground: world.ground, counts: world.counts,
   player: walker,
   follow: { get yaw() { return walker.yaw; }, set yaw(v) { walker.yaw = v; }, get pitch() { return walker.pitch; }, set pitch(v) { walker.pitch = v; }, want: 0, distance: 0, pivot: new THREE.Vector3() },
   doll: { man: { bones: { Head: { getWorldPosition: (v) => v.copy(walker.feet).setY(walker.feet.y + 1.66) } } } },
@@ -554,7 +570,7 @@ if (!capture) {
         ? [[G('ls'), 'Move'], [G('rs'), 'Aim'], [G('south'), 'Jump, and again in the air'], [G('r2'), `Dash; upward with ${G('south')} held`], [`${G('r1')} tapped`, 'Lightning'], [`${G('r1')} held`, 'Fire, larger the longer'], [G('l2'), 'Ward'], [G('west'), 'Wall of stone'], [G('north'), 'Explosion'], [`${G('l1')} held`, 'Frost'], [G('r3'), 'Change the view'], [G('start'), 'Pause']]
         : [[G('ls'), 'Move'], [G('rs'), 'Look'], [G('l3'), 'Sprint'], [G('south'), 'Jump'], [G('east'), `Dash; upward with ${G('south')} held`], [G('r2'), 'Cast; hold for more'], ...(COLOSSUS ? [[`${G('r2')}, with the tenth spell`, 'The Colossus: hold, then let go']] : []), [`${G('l1')} ${G('r1')}`, 'Change spell'], [`${G('r2')}, then ${G('r2')} held and ${G('rs')}`, 'Cleave: time stops; draw the line, let go to cut'], [G('l2'), 'Cleave: never mind'], [`${G('north')}, held`, 'Reset the meadow'], [G('r3'), 'Change the view'], [G('start'), 'Pause']])
         : duel ? [['W A S D', 'Move'], ['Space', 'Jump, and again in the air'], ['Shift', 'Dash; upward with Space'], ['Left button, tapped', 'Lightning'], ['Left button, held', 'Fire, larger the longer'], ['Right button', 'Ward'], ['F', 'Wall of stone'], ['Q or the wheel', 'Explosion'], ['E, held', 'Frost'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off']]
-        : [['W A S D', 'Move'], ['Shift', 'Dash; upward with Space. Held on, sprint'], ['Space', 'Jump'], ['Left button', 'Cast; hold for more'], [COLOSSUS ? '1 to 0, or the wheel' : '1 to 9, or the wheel', 'Change spell'], ...(COLOSSUS ? [['0: hold, then let go', 'The Colossus: a giant strikes where the circle is']] : []), ['9: click, then drag', 'Cleave: time stops; draw the line, let go to cut'], ['Right button', 'Cleave: never mind'], ['R', 'Reset the meadow'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off'], ['H', 'Hide the line of controls']]).map(([a, b]) => key(a, b)).join('')}</div>`,
+        : [['W A S D', 'Move'], ['Shift', 'Dash; upward with Space. Held on, sprint'], ['Space', 'Jump'], ['Left button', 'Cast; hold for more'], ['1 to 0, or the wheel', 'Change spell'], ...(COLOSSUS ? [['The wheel, to the eleventh', 'The Colossus: a giant strikes where the circle is']] : []), ['9: click, then drag', 'Cleave: time stops; draw the line, let go to cut'], ['Right button', 'Cleave: never mind'], ['0: hold, let go', 'Raise: a wall; held longer, a tower; longest, a house'], ['K', 'Call the horde of the dead, or send it back'], ['R', 'Reset the meadow'], ['V', 'Change the view'], ['P or Esc', 'Pause'], ['M', 'Sound on or off'], ['H', 'Hide the line of controls']]).map(([a, b]) => key(a, b)).join('')}</div>`,
       lines: [BACK],
     }),
     settings: () => ({
@@ -564,7 +580,7 @@ if (!capture) {
         dev && { do: 'menus', text: 'Menu sounds', value: MENUS.find(([k]) => k === SET.menu)?.[1] ?? 'paper', off: !SET.sound },
         music && { do: 'music', text: 'Music', value: SET.music ? 'on' : 'off' },
         music && !begun && { do: 'piece', text: 'Piece', value: music.pieces.find((p) => p.id === SET.piece)?.name ?? '', off: !SET.music || !SET.sound },
-        { do: 'view', text: 'View', value: SET.behind ? 'from behind him' : 'through his eyes' },
+        { do: 'view', text: 'View', value: SET.behind ? (duel ? 'from behind him' : 'from behind her') : (duel ? 'through his eyes' : 'through her eyes') },
         dev && { do: 'look', text: 'Looking about', value: LOOKS[SET.look] ?? 'as made' },
         { do: 'padkind', text: 'Controller shown as', value: KINDS.find(([k]) => k === SET.pad)?.[1] ?? KINDS[0][1] },
         BACK,
@@ -598,7 +614,7 @@ if (!capture) {
     toTitle('main');
   };
   const menu = !testing ? createMenu({
-    root: lobby, name: '<span class="logo" role="img" aria-label="Small Magic"></span>', under: duel ? 'a duel of wizards' : 'a meadow, and eight spells', pages,
+    root: lobby, name: '<span class="logo" role="img" aria-label="Small Magic"></span>', under: duel ? 'a duel of wizards' : 'a meadow, ten spells, and the restless dead', pages,
     hear: (what, l) => { if (l?.do !== 'menus') sound?.cue('menu', { set: SET.menu, what: what === 'choose' && ['practise', 'friend', 'quick', 'sandbox'].includes(l?.do) ? 'start' : what }); },
     act: (l) => {
       const act = l.do;

@@ -10,7 +10,7 @@ Staff magic in a painted meadow, in two ways.
 - **The duel:** one wizard against one, with another player on Patch (a friend by a link, or a quick match) or
   against a rival the game makes. Lightning, fire, a ward, a wall of stone, an explosion, frost and a dash; best of
   three rounds.
-- **The sandbox:** alone, with nine spells, from a fire bolt to a tornado, a black hole, the stopping and winding
+- **The sandbox:** alone, as the druid, with ten spells, from a fire bolt to a tornado, a black hole, the stopping and winding
   back of time, and the Cleave, a line drawn across the view that cuts everything along it; a hamlet whose
   buildings and trees really come apart; and ground that breaks with them: an explosion leaves a crater that stones come to rest in, the Cleave
   leaves a small ravine where it meets the meadow, and on the hill at the north end it takes the whole top off:
@@ -23,6 +23,24 @@ over the sound. **The wizard and the recordings are not in this repo** (below); 
 the sandbox alone.
 
 ![The explosion being gathered over the keep](docs/rune-circles.jpg)
+
+## The druid, the horde, and Raise
+
+- **You play the sandbox as Ilyra, a druid** (`src/druid.js`): a tall woodland elf with blue-violet skin, long blue
+  hair tied over one shoulder, shining eyes, a mantle of leaves, a wine-red robe over a lilac one and a living branch
+  for a staff, its crystal taking the colour of the spell in hand. She is made in code like the rest of the meadow, so
+  every copy has her (the duel still uses the Mixamo wizard). V changes between seeing her from behind and through her eyes.
+- **K calls the horde** (`src/horde.js`), and K again sends it back: skeletons climb out of the meadow and come for
+  you in waves, more each time, with bigger ones among them from the second wave. They strike with rusty blades; the
+  bar at the foot of the view is your life, which comes back while nothing hits you. Every spell works on them: fire
+  bursts them and the burning grass burns them, frost freezes them into statues that shatter at a touch, wind blows
+  them apart, growth roots them, the explosion, the singularity and the tornado take whole crowds, the Cleave cuts
+  them in two, Time stops them, and falling stone crushes them.
+- **Raise (spell 0)** calls a building up out of the earth where the staff points: tap for a length of battlemented
+  wall (it stands across the way you face), hold for a watchtower, hold longest for a stone house. They are built of
+  the same welded blocks as the hamlet, so they can be blown up, cut and toppled, and the skeletons cannot walk
+  through them: they beat at the walls until they give. (They need WebGPU, as the hamlet does. Two of each kind wait
+  out of sight; calling a third takes the oldest back.)
 
 ## Playing
 
@@ -47,7 +65,9 @@ The sandbox:
 | --- | --- | --- |
 | Move, look | WASD, mouse | left stick, right stick |
 | Cast (hold for more) | left button | right trigger |
-| Change spell | 1 to 9, or the wheel | shoulders |
+| Change spell | 1 to 0, or the wheel | shoulders |
+| Raise a building (spell 0) | hold, let go: wall, tower, house | right trigger |
+| Call the horde, or send it back | K | |
 | Dash (upward with jump held) | Shift | right one of the four |
 | Sprint, jump | Shift held on, Space | press the left stick, bottom button |
 | The Cleave (spell 9) | click to stop time, then drag a line and let go; right button to put it away | right trigger, then right trigger held and the right stick; left trigger |
@@ -119,6 +139,7 @@ Node 20 or later. `dist/` is what is published: `index.html` at its top, every p
 | `src/fire.js`, `src/flames.js`, `src/billows.js`, `src/fx.js` | fire that spreads, its flames, an explosion's billows, and every particle |
 | `src/ruin.js`, `src/physics/`, `vendor/three-avbd` | destruction: what breaks, the engine that works it out, and what rests until it is touched; where the ground is dug its solid floor is laid again as tiles (`relay`), and sods and clods are thrown out as pieces (`heave`) |
 | `src/sound.js` | all sound: spells, fire, footsteps, the place, and how it answers what is done to it |
+| `src/druid.js`, `src/horde.js` | the druid you play in the sandbox, and the horde of skeletons (K) |
 | `src/staff.js`, `src/sigil.js`, `src/page.js`, `src/hud.js` | the staff, the rune circles, the finishing pass over the picture, and the spell bar |
 
 Address flags, for looking at one thing: `?sandbox`, `?bot=0..1` (the rival's skill), `?asleep` (he stands still),
