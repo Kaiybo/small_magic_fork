@@ -42,6 +42,8 @@ const EMBLEMS = {
   ],
   // a cut across the disc: one thin line, tapering to points, and the disc moved a little along it
   cleave: [{ d: 'M-10.4 7.4 L10.4 -7.4', thin: true }, { d: 'M-8.6 5.2 Q0 0.6 8.6 -5.8 Q0 -0.6 -8.6 5.2 Z', fill: true }],
+  // a tower with its battlements, and its door
+  raise: [{ d: 'M-6 9.4 V-3 H-8 V-8.6 H-4.8 V-5.8 H-1.6 V-8.6 H1.6 V-5.8 H4.8 V-8.6 H8 V-3 H6 V9.4 Z' }, { d: 'M-2.2 9.4 V4.6 A2.2 2.2 0 0 1 2.2 4.6 V9.4 Z', fill: true }],
   // a funnel: bands of it, narrowing and leaning as they go down
   tornado: [{ d: 'M-9 -8 Q0 -5.4 9 -8 M-7 -4.2 Q0.4 -1.8 7.4 -4.4 M-4.6 -0.4 Q0.8 1.6 5.6 -0.6 M-2.4 3.4 Q1 5 4 3.2 M-0.4 7 Q1.2 8.2 2.6 7' }],
 };
@@ -74,7 +76,7 @@ export function spellBar(box, spells, art = 'ui/') {
     img.addEventListener('error', () => img.remove());
     img.src = `${art}${i + 1}.webp`;
     it.appendChild(img);
-    const key = document.createElement('i'); key.textContent = i + 1; it.appendChild(key);
+    const key = document.createElement('i'); key.textContent = (i + 1) % 10; it.appendChild(key);
     row.appendChild(it);
     return it;
   });

@@ -304,6 +304,59 @@ export function plan(gnd, trees = [], parts = []) {
     for (const [x, y, w] of [[2.4, -3.4, 0.7], [3.9, -1.3, 0.7], [5.3, -3.6, 0.7], [1.0, -0.6, 1.1], [5.6, -0.9, 0.7], [-2.2, -0.4, 2], [4.4, -4.3, 0.7], [7.0, -3.0, 1.1]]) s.box('stone', x, y, 0, x + (w > 1.5 ? 1.4 : 0.7), y + (w > 1.5 ? 0.6 : 0.7), w > 1.5 ? 0.5 : w > 1 ? 0.5 : 0.8, { role: w > 1.5 ? 'ashlar' : 'drum', manual: true });
   }
 
+  // ============================================================================================================ what the Raise spell calls up
+  // Buildings with no place of their own: each is built far off, on a floor of its own that it is not welded to, and
+  // stands there until the spell calls it up out of the earth somewhere in the meadow (ruin.raise). There are a few of
+  // each, and when all of one kind are up the oldest is taken back and called up again.
+  //   wall   a length of battlemented wall, 7 m long and 3 high, to hide behind
+  //   tower  a watchtower, 4 m square and 7 high, with a door and slits, and battlements
+  //   house  a stone house with a door and windows and a tiled roof on gables
+  // Each is built along x; one called up to stand across the other way is built so again (`across`).
+  const raised = [];
+  {
+    let slot = 0;
+    const shelf = (kind, across) => {
+      const X = -420 - (slot % 4) * 26, Y = 260 + Math.floor(slot / 4) * 26, Z = -40;
+      slot++;
+      b.group = 'raised';
+      // (its floor: fixed, and manual, so that nothing is welded to it)
+      b.span('ground', [X - 11, Y - 11, Z - 2], [X + 11, Y + 11, Z], { fixed: true, manual: true, role: 'shelf' });
+      const from = b.pieces.length, O = [X, Y, Z];
+      // (built along x; across, the same turned a quarter: x and y change places)
+      const T = (x, y, z) => (across ? [O[0] + y, O[1] + x, O[2] + z] : [O[0] + x, O[1] + y, O[2] + z]);
+      const box = (mat, x0, y0, z0, x1, y1, z1, o = {}) => { const a = T(x0, y0, z0), c = T(x1, y1, z1); return b.span(mat, [Math.min(a[0], c[0]), Math.min(a[1], c[1]), a[2]], [Math.max(a[0], c[0]), Math.max(a[1], c[1]), c[2]], o); };
+      const at = (x, y, z) => T(x, y, z);
+      return { O, box, at, done: (hx, hy) => raised.push({ kind, across, O, from, to: b.pieces.length, half: across ? [hy, hx] : [hx, hy] }) };
+    };
+    const make = {
+      wall(s) {
+        wall(s, { along: 'x', at: 0, from: -3.5, to: 3.5, thick: 0.8, courses: 6, L: 1.0 });
+        // battlements: merlons with gaps between them
+        for (let i = 0; i < 4; i++) { const x = -3.5 + i * 2.0; s.box('stone', x, -0.4, 3.0, x + 1.0, 0.4, 3.55, { role: 'quoin' }); }
+        // buttresses behind it
+        for (const x of [-2.6, 2.6]) for (let c = 0; c < 3; c++) s.box('stone', x - 0.35, 0.4, c * 0.5, x + 0.35, 1.2 - c * 0.25, c * 0.5 + 0.5, { role: 'ashlar' });
+        s.done(3.5, 1.2);
+      },
+      tower(s) {
+        const N = 14;
+        ring(s, { n: 4, courses: N, openings: [{ wall: 'y-', c0: 0, c1: 4, w: 1.0 }, { wall: 'y+', c0: 8, c1: 10, w: 0.5 }, { wall: 'x-', c0: 6, c1: 8, w: 0.5 }, { wall: 'x+', c0: 10, c1: 12, w: 0.5 }], bands: [7, 13] });
+        // a floor of boards inside, halfway up
+        for (let i = 0; i < 3; i++) s.box('timber', -1.5, -1.5 + i * 1.0, 3.5, 1.5, -0.5 + i * 1.0, 3.65, { role: 'floor' });
+        // battlements at the corners and the middles of its sides
+        const top = N * 0.5;
+        for (const [x, y] of [[-2, -2], [1.4, -2], [-2, 1.4], [1.4, 1.4], [-0.3, -2], [-0.3, 1.4], [-2, -0.3], [1.4, -0.3]]) s.box('stone', x, y, top, x + 0.6, y + 0.6, top + 0.6, { role: 'quoin' });
+        s.done(2, 2);
+      },
+      house(s) {
+        ring(s, { n: 6, courses: 6, openings: [{ wall: 'y-', c0: 0, c1: 4, w: 1.0, t: -0.5 }, { wall: 'y-', c0: 2, c1: 4, w: 0.8, t: 1.5 }, { wall: 'y+', c0: 2, c1: 4, w: 0.8, t: 0.5 }, { wall: 'x+', c0: 2, c1: 4, w: 0.8 }], bands: [5] });
+        gable(s, { h: 2.5, a0: -2.75, a1: 2.75, z0: 3.0, wall: 'plaster', over: 0.35 });
+        s.done(3.3, 3.3);
+      },
+    };
+    for (const [kind, n] of [['wall', 2], ['tower', 2], ['house', 2]]) for (let i = 0; i < n; i++) for (const across of kind === 'wall' ? [false, true] : [false]) make[kind](shelf(kind, across));
+    b.group = 'raised';
+  }
+
   // ============================================================================================================ the trees
   // Of each tree only its trunk is here, a piece for every stretch of it along its own line, and each is held fast where it stands: a thing to be struck, to stop what is
   // thrown at it. A tree is not moved by the physics (trees.js does that, by rule). When a tree is destroyed these are let go, and are then logs like any other timber.
@@ -356,5 +409,5 @@ export function plan(gnd, trees = [], parts = []) {
     }
   }
   b.autoWeld();
-  return { builder: b, floors };
+  return { builder: b, floors, raised };
 }
