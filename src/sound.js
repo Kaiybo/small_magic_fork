@@ -858,6 +858,13 @@ export function createSound({ offline = 0 } = {}) {
     // and the world falls silent for the frozen instant; then the cut lands, a deep heavy hit, and stone grinds as
     // the halves begin to slide, with masonry breaking under it.
     // The meadow put back as it was: a soft rush of light, and leaves settling.
+    // The Colossus: a stand-in made of what is already recorded here, until he has sounds of his own.
+    if (what === 'giant') {
+      if (o.what === 'rise') play('glint', { at, gain: 0.5, rate: 0.5 });
+      else if (o.what === 'swing') play('slash', { at, gain: 0.6, rate: 0.45 });
+      else { play('boom', { at, gain: 0.9, rate: 0.7 }); play('slam', { at, gain: 1.0, rate: 0.4 }); }
+      return;
+    }
     if (what === 'cleave') {
       if (o.what === 'draw') { cleaveDraw?.stop(at + 0.05); cleaveDraw = play('glint', { at, gain: 0.3, rate: 1.05, air: 0.25, shape: [[0, 0.2], [0.25, 1], [1.4, 0.8], [2.8, 0.001]] }); return; }
       if (o.what === 'cancel') { cleaveDraw?.stop(at + 0.12); cleaveDraw = null; play('glint', { at, gain: 0.12, rate: 0.8, rev: true, low: 2500, shape: [[0, 1], [0.3, 0.001]] })?.stop(at + 0.35); return; }

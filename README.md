@@ -11,8 +11,10 @@ Staff magic in a painted meadow, in two ways.
   against a rival the game makes. Lightning, fire, a ward, a wall of stone, an explosion, frost and a dash; best of
   three rounds.
 - **The sandbox:** alone, with nine spells, from a fire bolt to a tornado, a black hole, the stopping and winding
-  back of time, and the Cleave, a line drawn across the view that cuts everything along it; and a hamlet whose
-  buildings and trees really come apart. R puts it all back.
+  back of time, and the Cleave, a line drawn across the view that cuts everything along it; a hamlet whose
+  buildings and trees really come apart; and ground that breaks with them: an explosion leaves a crater that stones come to rest in, the Cleave
+  leaves a small ravine where it meets the meadow, and on the hill at the north end it takes the whole top off:
+  that slides away with its grass still on it and breaks into blocks that can be climbed. R puts it all back.
 
 The world is drawn by code: there are no models or textures in it. What is painted or recorded: the spell
 medallions and the frame of the life bar, the wizard every player is seen as, the title's music, and recordings laid
@@ -110,11 +112,11 @@ Node 20 or later. `dist/` is what is published: `index.html` at its top, every p
 | `src/duel.js`, `src/duel-hud.js`, `src/net.js` | the duel: its rules, both wizards and the rival's mind; what is shown of it; another player over Patch's rooms |
 | `src/wizard.js`, `src/wall.js`, `src/stroke.js` | the figure and how his moves are mixed; the wall of stone; lightning |
 | `src/menu.js`, `src/pads.js`, `src/music.js` | the menus, a controller's marks, the title's music |
-| `src/meadow/world.js`, `src/structures.js` | the meadow, its trees, and the hamlet built piece by piece |
-| `src/spells.js` | casting; `blast.js`, `hole.js`, `twister.js` are the explosion, the singularity and the tornado |
+| `src/meadow/world.js`, `src/structures.js` | the meadow, its trees, and the hamlet built piece by piece; `world.dig`, `gash` and `cap` are the ground being dug, a ravine cut and a hilltop taken off; `world.slide` moves what was taken off, as blocks worked out by hand, not by the engine; grass rides them (`PLACE` in `src/grass.js`) |
+| `src/spells.js` | casting; `blast.js`, `hole.js`, `twister.js`, `cleave.js`, `giant.js` are the explosion, the singularity, the tornado, the Cleave, and the Colossus (a tenth spell, not finished: a giant who brings his staff down; only with `?colossus` in the address) |
 | `src/time.js` | the spell of time: what is written down as the world runs, and how it is put back |
 | `src/fire.js`, `src/flames.js`, `src/billows.js`, `src/fx.js` | fire that spreads, its flames, an explosion's billows, and every particle |
-| `src/ruin.js`, `src/physics/`, `vendor/three-avbd` | destruction: what breaks, the engine that works it out, and what rests until it is touched |
+| `src/ruin.js`, `src/physics/`, `vendor/three-avbd` | destruction: what breaks, the engine that works it out, and what rests until it is touched; where the ground is dug its solid floor is laid again as tiles (`relay`), and sods and clods are thrown out as pieces (`heave`) |
 | `src/sound.js` | all sound: spells, fire, footsteps, the place, and how it answers what is done to it |
 | `src/staff.js`, `src/sigil.js`, `src/page.js`, `src/hud.js` | the staff, the rune circles, the finishing pass over the picture, and the spell bar |
 

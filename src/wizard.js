@@ -391,7 +391,92 @@ export async function loadWizard({ air, world, scene, url = './people/wizard.glb
     };
     return wizard;
   }
-  return { make, moves };
+  /**
+   * The same figure many times his size, and not painted: written, in light. Only his edges are bright, as a thing
+   * drawn in line is; runes are written over him in rows that climb, and rings of light go up him. He is written from
+   * the ground up (`rise`: how far up him the writing has got, m), and goes the same way (`gone`). He stands in the
+   * move of a great spell gathered and let go, at a moment of our choosing (`t`, seconds into it).
+   */
+  function giant(scale = 14) {
+    const figure = cloneFigure(gltf.scene), body = new THREE.Group(), bones = {};
+    body.add(figure); body.scale.setScalar(scale); body.visible = false;
+    scene.add(body);
+    const own = { uGiant: { value: new THREE.Vector4(0, 0, 0, 0) }, uGiantGo: { value: new THREE.Vector4(-1e3, 0, 0, 0) } };
+    const light = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false });
+    light.onBeforeCompile = (s) => {
+      air.share(s);
+      Object.assign(s.uniforms, own);
+      s.vertexShader = 'varying vec3 vWorld; varying vec3 vNw;\n' + s.vertexShader
+        .replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\n  vNw = normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz);')
+        .replace('#include <project_vertex>', '#include <project_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      s.fragmentShader = AIR + GROUND + 'uniform vec4 uGiant; uniform vec4 uGiantGo; varying vec3 vWorld; varying vec3 vNw;\n' + s.fragmentShader
+        .replace('#include <opaque_fragment>', /* glsl */ `
+  vec3 gN = normalize(vNw), gV = normalize(cameraPosition - vWorld);
+  float gUp = vWorld.y - uGiant.y;
+  if (gUp > uGiant.z || gUp < uGiantGo.x) discard;
+  // He is drawn, not lit: a line of gold round every edge of him, darkest ink at the very edge so that the gold is
+  // read against a bright sky as well as a dark wood; a wash of gold within, thin enough to see the meadow through.
+  float gF = 1.0 - abs(dot(gN, gV)), gRim = smoothstep(0.42, 0.72, gF), gInk = smoothstep(0.8, 0.93, gF);
+  // (runes: on whichever upright side of him this faces, in rows that climb)
+  vec3 gp = vWorld / 1.25; vec2 gq = abs(gN.x) > abs(gN.z) ? vec2(gp.z, gp.y) : vec2(gp.x, gp.y); gq.y -= uNow * 0.45;
+  vec2 gc = floor(gq), gf = fract(gq); float gid = floor(aHash(gc) * 31.99);
+  float gRune = texture2D(tRunes, (vec2(mod(gid, 8.0), 3.0 - floor(gid / 8.0)) + gf) / vec2(8.0, 4.0)).r * step(0.3, aHash(gc + 7.0)) * step(abs(gN.y), 0.8) * step(mod(gc.y, 2.0), 0.5);
+  float gRing = pow(0.5 + 0.5 * sin(gUp * 0.9 - uNow * 2.6), 30.0);
+  // (and he is hatched, as a figure in an old print is: fine level lines up the whole of him)
+  float gHatch = (1.0 - smoothstep(0.02, 0.06, abs(fract(gUp / 0.62) - 0.5))) * 0.4;
+  // (the line it is being written at, and the line it is going out at)
+  float gEdge = exp(-(uGiant.z - gUp) * 0.9) + exp(-(gUp - uGiantGo.x) * 0.9) * step(-900.0, uGiantGo.x);
+  vec3 gGold = vec3(0.95, 0.5, 0.08), gPale = vec3(1.0, 0.84, 0.46), gDark = vec3(0.1, 0.05, 0.13);
+  float gHot = 1.0 + uGiantGo.y * 1.2;
+  // (the wash within him is deeper toward his feet, as a thing seen through more of itself)
+  vec3 gC = mix(gGold * (0.8 + 0.25 * smoothstep(0.0, 22.0, gUp)), gPale * 1.12, max(gRim, gHatch)) * gHot;
+  gC = mix(gC, vec3(1.0, 0.93, 0.68) * 1.35, gRune);
+  gC = mix(gC, gDark, gInk * 0.9);
+  gC = mix(gC, vec3(1.0, 0.95, 0.75) * 1.7, clamp(gEdge + gRing * 0.5, 0.0, 1.0));
+  float gA = clamp(0.42 + 0.1 * uGiantGo.y + gRim * 0.7 + gRune * 0.7 + gHatch * 0.4 + gRing * 0.3 + gEdge, 0.0, 1.0) * clamp(uGiant.w, 0.0, 1.0);
+  gl_FragColor = vec4(air(gC, vWorld) , gA);`);
+    };
+    light.customProgramCacheKey = () => 'giant';
+    // (what of him is nearest the eye is all of him that is drawn: he is laid into the depth of the picture first,
+    // and nothing else is, so that an arm before his chest is a line on it and not a glow through it)
+    const veil = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
+    veil.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, own);
+      s.vertexShader = 'varying vec3 vWorld;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      s.fragmentShader = 'uniform vec4 uGiant; uniform vec4 uGiantGo; varying vec3 vWorld;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  { float gUp = vWorld.y - uGiant.y; if (gUp > uGiant.z || gUp < uGiantGo.x) discard; }');
+    };
+    veil.customProgramCacheKey = () => 'giant-veil';
+    const skins = [];
+    figure.traverse((o) => {
+      if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o;
+      if (o.isMesh) { o.material = light; o.castShadow = o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 31; if (o.isSkinnedMesh) skins.push(o); }
+    });
+    for (const o of skins) {
+      const pre = new THREE.SkinnedMesh(o.geometry, veil);
+      pre.position.copy(o.position); pre.quaternion.copy(o.quaternion); pre.scale.copy(o.scale);
+      o.parent.add(pre); pre.bind(o.skeleton, o.bindMatrix);
+      pre.frustumCulled = false; pre.renderOrder = 30;
+    }
+    // (he stands as a man stands, upright: only his arms and his back are the spell's)
+    const mixer = new THREE.AnimationMixer(figure), act = mixer.clipAction(moves.big.up), legs = mixer.clipAction(moves.idle.lo), l = V(), r = V();
+    act.play(); act.paused = true; act.setEffectiveWeight(1); legs.play(); legs.paused = true; legs.setEffectiveWeight(1); legs.time = 0.4;
+    return {
+      body, bones, scale, seconds: recorded[MOVES.big].duration, moment: BIG,
+      /** Stood at a place, facing a way, at a moment of his move; written up to `rise` m, gone below `gone` m, so bright, and struck so hard. */
+      set({ x, y, z, yaw, t, rise, gone = -1e3, power = 1, struck = 0 }) {
+        body.position.set(x, y, z); body.rotation.y = yaw;
+        act.time = THREE.MathUtils.clamp(t, 0, recorded[MOVES.big].duration - 1e-3);
+        mixer.update(0);
+        body.updateMatrixWorld(true);
+        own.uGiant.value.set(0, y, rise, power); own.uGiantGo.value.set(gone, struck, 0, 0);
+      },
+      /** Where his two hands are, and half way between them. */
+      hands(mid, left = l, right = r) { bones.LeftHand.getWorldPosition(left); bones.RightHand.getWorldPosition(right); return mid.copy(left).add(right).multiplyScalar(0.5); },
+      head(out) { return bones.Head.getWorldPosition(out); },
+    };
+  }
+
+  return { make, moves, giant };
 }
 
 /** Someone to look at: a wizard who keeps his face to `eye` and goes through what a player does, by a list, round

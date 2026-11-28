@@ -242,20 +242,34 @@ export function createCleave({ air, world, ruin, fx, scene, camera, heard }) {
     const down = tmp2.set(0, -1, 0).addScaledVector(nu, nu.y);
     const slide = down.length() > 0.3 ? down.normalize() : along(1, V()).sub(along(0, V())).addScaledVector(nu, -0).normalize();
     const r = ruin?.cleave?.({ eye, n: nu, e1, e2, theta, reach: REACH, slide }) ?? { welds: 0, pieces: 0, trees: 0 };
+    // (the sheet and the way down it, kept: what they were worked out in is used again below)
+    const sheetN = nu.clone(), sheetWay = slide.clone();
     Object.assign(stats, r);
     // the ground: a burnt seam where the sheet meets it, and the grass along it torn
     let marked = 0;
+    const line = [];
     for (let i = 0; i <= 120; i++) {
       along(i / 120, tmp);
       if (tmp.y > -0.002) continue;
       const hit = world.aim(eye, tmp, REACH);
       if (!hit.ground || hit.water) continue;
+      line.push([hit.point.x, hit.point.z]);
       world.mark(hit.point.x, hit.point.z, 0.35 + 0.004 * hit.dist, 0, 0.9);
       marked++;
       if (fx && i % 3 === 0) {
         for (let k = 0; k < 3; k++) fx.spawn({ kind: 4, x: hit.point.x, y: hit.point.y + 0.15, z: hit.point.z, vx: fx.rnd(1.2), vy: 1 + 2 * Math.random(), vz: fx.rnd(1.2), life: 1.2 + Math.random(), size: [0.05, 0.11], colour: [0.42, 0.6, 0.16], grav: -4, drag: 0.8 });
         fx.spawn({ kind: 3, x: hit.point.x, y: hit.point.y + 0.1, z: hit.point.z, life: 0.5, size: [0.22, 0.06], colour: [1, 0.85, 0.5] });
       }
+    }
+    // (and the ground itself is cut: a furrow along that line, and its turf thrown up out of it in sods)
+    // (a rise or the top of a hill that stood above the sheet is taken off whole, and slides: then there is no furrow, the cut is the whole face)
+    const capped = world.digs ? world.cap?.({ eye, n: sheetN, e1, e2, theta, reach: REACH, slide: sheetWay }) : false;
+    if (capped) stats.cap = capped;
+    // (anywhere on the meadow: a small ravine along the line, not a piece of the land taken off; that is the hill's alone, world.onHill)
+    const furrow = world.digs && !capped ? line : [];
+    if (furrow.length > 1) {
+      world.gash(furrow, 1.2, 1.5);
+      if (ruin?.heave) for (let i = 2; i < furrow.length; i += 4) ruin.heave(furrow[i][0], furrow[i][1], 1.1, { sods: 1, clods: 2, power: 0.5 });
     }
     landed = { what: 'hit', welds: r.welds, pieces: r.pieces, trees: r.trees, ground: marked, p: along(0.5, V()).multiplyScalar(30).add(eye) };
   }

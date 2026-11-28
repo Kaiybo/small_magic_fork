@@ -19,6 +19,10 @@ const PLACE = /* glsl */ `
   vec2 gUv = mapUv(gW);
   float gY = texture2D(tHeight, gUv).r;
   vec4 gKind = texture2D(tKind, gUv), gState = stateAt(gW);
+  // (what grows on a piece of land that was cut off and has gone on its way goes with it: world.cap)
+  float gRide = texelFetch(tHeight, ivec2(clamp(gUv, 0.0, 0.9999) * vec2(textureSize(tHeight, 0))), 0).a;
+  mat4 gRideM = mat4(1.0);
+  if (gRide > 0.5) { vec4 gWas = texture2D(tHeight, gUv); gY = gWas.r - gWas.g; gRideM = uRide[int(gRide + 0.5) - 1]; }
   // (it thins out toward the edge of its tile, each blade at its own distance, so there is no line where grass stops)
   float gKeep = 1.0 - smoothstep(uFade.x, uFade.y, gDist + (seed.z - 0.5) * uFade.z);
   gKeep *= smoothstep(uFade.w - 2.0, uFade.w + 2.0, gDist + (seed.w - 0.5) * 3.0);
@@ -79,6 +83,7 @@ export function createGrass(air, { count, tile, segs, fade, size, seed }) {
   vec3 transformed = vec3(gW.x, gY - 0.03, gW.y);
   transformed.xz += gLean * gT * gT * gH + gAcross * position.x * gWd * pow(1.0 - gT, 0.7);
   transformed.y += gH * gT * (1.0 - 0.3 * gLL * gLL * gT);
+  transformed = (gRideM * vec4(transformed, 1.0)).xyz;
   vec3 gRoot, gTip; meadow(gW, gRoot, gTip);
   gTip *= 0.8 + 0.4 * seed.w;
   gTip = mix(gTip, uG3 * 1.05, step(0.94, seed.z) * 0.7);
@@ -158,6 +163,7 @@ export function createFlowers(air, { count, tile, fade, seed }) {
   vec3 transformed = vec3(gW.x, gY - 0.02, gW.y);
   transformed.xz += gLean * 0.42 * fTall * fT * fT + fSq * position.x * 0.007 * step(0.001, fTall);
   transformed.y += fTall * (1.0 - 0.12 * gLL * gLL) * fT;
+  transformed = (gRideM * vec4(transformed, 1.0)).xyz;
   vWorld = transformed; vT = fT;`,
     fragmentPars: 'varying vec3 vWorld; varying float vT;',
     fragment: /* glsl */ `gl_FragColor = vec4(air(lit(uG4 * (0.55 + 0.5 * vT), outgoingLight.g * (0.5 + 0.5 * vT), 0.4 + 0.6 * vT), vWorld), 1.0);`,
@@ -172,10 +178,10 @@ export function createFlowers(air, { count, tile, fade, seed }) {
     side: THREE.DoubleSide, key: 'head', alphaToCoverage: true,
     vertexPars: common + 'uniform vec3 uPetal[5]; varying vec2 vC; flat varying vec3 vKind; varying vec3 vCol; varying vec3 vWorld;',
     vertex: PLACE + LEAN + FLOWER + /* glsl */ `
-  vec3 transformed = fTop;
+  vec3 transformed = (gRideM * vec4(fTop, 1.0)).xyz;
   float fSize = (fKind < 0.5 ? 0.085 : fKind < 1.5 ? 0.06 : fKind < 2.5 ? 0.055 : fKind < 3.5 ? 0.04 : 0.07) * (0.8 + 0.4 * seed.w) * step(0.001, fTall);
   vC = position.xy; vKind = vec3(fKind < 0.5 ? 4.0 : fKind < 1.5 ? 8.0 : fKind < 2.5 ? 13.0 : fKind < 3.5 ? 5.0 : 1.0, seed.z, fSize);
-  vCol = uPetal[int(fKind)] * (0.82 + 0.36 * seed.w); vWorld = fTop;`,
+  vCol = uPetal[int(fKind)] * (0.82 + 0.36 * seed.w); vWorld = transformed;`,
     fragmentPars: 'varying vec2 vC; flat varying vec3 vKind; varying vec3 vCol; varying vec3 vWorld;',
     fragment: HEAD.replace('  float fN', '  float fN') + /* glsl */ `
   float fAA = fwidth(fR) + 1e-4, fA = 1.0 - smoothstep(1.0 - fAA, 1.0 + fAA, fR);

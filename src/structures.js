@@ -46,8 +46,12 @@ export function plan(gnd, trees = [], parts = []) {
     b.span('ground', [pad.x - Math.min(pad.hx, 9.9), -(pad.z + pad.hz), base + G - 3], [pad.x + Math.min(pad.hx, 9.9), -(pad.z - pad.hz), base + G], { fixed: true, role: 'ground' });
     const box = (mat, x0, y0, z0, x1, y1, z1, o = {}) => b.span(mat, [O[0] + x0, O[1] + y0, O[2] + z0], [O[0] + x1, O[1] + y1, O[2] + z1], o);
     const at = (x, y, z) => [O[0] + x, O[1] + y, O[2] + z];
-    /** What a building stands on: a footing of stone, flush with its walls' feet. It is walked on. */
-    const foot = (x0, y0, x1, y1, role = 'footing') => { box('ground', x0, y0, -1.3, x1, y1, 0, { fixed: true, role }); floors.push({ x0: wx + x0, x1: wx + x1, z0: wz - y1, z1: wz - y0, y: base }); };
+    /** What a building stands on: stone flags laid on the level ground, flush with its walls' feet. It is walked on.
+     *  (Pieces like any other: they are mortared to the ground, to one another and to the walls on them, and can be
+     *  broken up, thrown, and dropped into a hole. Nothing of a building is beyond breaking.) */
+    const foot = (x0, y0, x1, y1, role = 'footing') => {
+      const nx = Math.max(1, Math.round((x1 - x0) / 1.25)), ny = Math.max(1, Math.round((y1 - y0) / 1.25));
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) box('stone', x0 + ((x1 - x0) * i) / nx, y0 + ((y1 - y0) * j) / ny, G, x0 + ((x1 - x0) * (i + 1)) / nx, y0 + ((y1 - y0) * (j + 1)) / ny, 0, { role }); floors.push({ x0: wx + x0, x1: wx + x1, z0: wz - y1, z1: wz - y0, y: base }); };
     return { O, box, at, foot };
   };
 
@@ -333,6 +337,23 @@ export function plan(gnd, trees = [], parts = []) {
     // (never higher than the lowest of the meadow there: on a slope a square at its middle's height would bury the foot of whatever stands on it)
     let top = 1e9; for (let u = 0; u <= 1; u += 0.5) for (let v = 0; v <= 1; v += 0.5) top = Math.min(top, gnd((i + u) * T2, (j + v) * T2)); top -= 0.1;
     b.span('ground', [i * T2, -(j + 1) * T2, top - 6], [(i + 1) * T2, -j * T2, top], { fixed: true, manual: true, role: 'ground' });
+  }
+  // (and far under all of it, one floor: whatever slips through the ground where it has been dug comes to rest there, out of sight, and the physics can rest too)
+  b.group = 'ground';
+  b.span('ground', [-110, -110, -16], [110, 110, -14], { fixed: true, manual: true, role: 'bedrock' });
+  // ============================================================================================================ earth
+  // What the ground is broken into, when it is broken: sods (a slab of earth with its turf on it) and clods. They are
+  // pieces like the rest, so every spell does to them what it does to a stone. Until the ground is broken somewhere
+  // they are kept out of the way, on a shelf of their own far off and far down, and when it is they are put there.
+  b.group = 'earth';
+  {
+    const X = 400, Y = 0, Z = -30, GAP = 2.7, ROW = 16;
+    b.span('ground', [X - 3, Y - 3, Z - 2], [X + ROW * GAP + 1, Y + 15 * GAP + 1, Z], { fixed: true, manual: true, role: 'shelf' });
+    const SODS = [[1.7, 1.3, 0.42], [1.3, 1.1, 0.36], [2.1, 1.5, 0.46], [1.0, 0.9, 0.32], [1.5, 1.0, 0.4]], CLODS = [[0.56, 0.5, 0.4], [0.42, 0.4, 0.34], [0.34, 0.3, 0.26], [0.7, 0.5, 0.36]];
+    for (let q = 0; q < 224; q++) {
+      const sod = q < 72, size = sod ? SODS[q % SODS.length] : CLODS[q % CLODS.length];
+      b.box('earth', [X + (q % ROW) * GAP, Y + Math.floor(q / ROW) * GAP, Z + size[2] / 2 + 0.003], size, { manual: true, role: sod ? 'sod' : 'clod' });
+    }
   }
   b.autoWeld();
   return { builder: b, floors };

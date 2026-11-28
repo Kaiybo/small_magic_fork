@@ -18,6 +18,8 @@ const HOME = [0, -4], EDGE = 84;
 const CIRCLE = [5, -31], POND = [19, 5, 7.5];
 // (a hill at the meadow's north end, behind the hamlet, to stand on above its roofs: where, how far its foot is, how high)
 const HILL = [4, 72, 27, 9];
+/** Whether a place is on the hill: the one piece of land the Cleave cuts, for now. */
+const onHill = (x, z) => Math.hypot(x - HILL[0], z - HILL[1]) < HILL[2] + 3;
 const STREAM = [[-140, 22], [-70, 12], [-34, 7], [-14, 2.5], [0, 4.5], [10, 3.5], [19, 5], [34, 1], [60, -8], [140, -24]];
 const WAY = [[0, 36], [-1, 26], [-3, 16], [-1.5, 8], [0, 4.5], [1.5, -2], [0.5, -12], [3, -22], [5, -30]];
 const STEPS = [[-0.9, 6.3], [-0.4, 5.2], [0.1, 4.2], [0.5, 3.2], [0.9, 2.3]];
@@ -57,6 +59,20 @@ function raw(x, z) {
   return h;
 }
 
+// The ground can be dug. How far each place has been moved from how it was made (m): below 0 dug out, above 0 heaped
+// up. One number for each cell of the picture of its height, read between cells as the picture is.
+const DN = 512, DCELL = MAP.size / DN, dugMap = new Float32Array(DN * DN), bareMap = new Float32Array(DN * DN);
+// (A hole can go this far below the water that lies under the meadow, at the height of the stream: then there is water in the bottom of it.)
+const SUNK = 0.95;
+let dugAny = false;
+export function dugAt(x, z) {
+  if (!dugAny) return 0;
+  const u = (x - MAP.x0) / DCELL - 0.5, v = (z - MAP.z0) / DCELL - 0.5, i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= DN - 1 || j >= DN - 1) return 0;
+  const fu = u - i, fv = v - j, k = j * DN + i;
+  return (dugMap[k] * (1 - fu) + dugMap[k + 1] * fu) * (1 - fv) + (dugMap[k + DN] * (1 - fu) + dugMap[k + DN + 1] * fu) * fv;
+}
+
 // Where something is built the ground is made level for it, easing back into the meadow round about (structures.js).
 let levelled = false;
 export function ground(x, z) {
@@ -68,18 +84,42 @@ export function ground(x, z) {
   }
   let h = raw(x, z);
   for (const p of PADS) { const d = Math.hypot(Math.max(Math.abs(x - p.x) - p.hx, 0), Math.max(Math.abs(z - p.z) - p.hz, 0)); if (d < p.fall) h += (p.y - h) * (1 - sstep(0, p.fall, d)); }
-  return h;
+  return dugAny ? h + dugAt(x, z) : h;
 }
 const laneLines = LANES.map((l) => along(new THREE.CatmullRomCurve3(l.map(([x, z]) => V(x, 0, z))).getPoints(24).map((p) => [p.x, p.z])));
 const nearLane = (x, z) => Math.min(...laneLines.map((f) => f(x, z)));
 const inside = (list, x, z) => Math.max(...list.map(([x0, z0, x1, z1]) => Math.min(x - x0, x1 - x, z - z0, z1 - z)));
 
+// What is under the meadow, going down: topsoil, earth, clay, stone.
+const EARTH = ['#3a2b20', '#80603f', '#b89060', '#6e5a48'].map((hex) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; });
+
 export async function createWorld({ air, scene, say, turn }) {
   const U = air.uniforms, group = new THREE.Group(), R = rng(4242), any = (list) => list[Math.floor(R() * list.length)];
   const paint = createPaint(air), dabs = createDabs(paint.leaf, paint.leafDepth), solids = createSolids(paint.solid, paint.solidDepth);
   const colliders = [], crowns = [], tmp = new THREE.Color(), nrm = V(0, 1, 0);
-  let seed = 10, kindMap = null;
-  const floors = [];
+  let seed = 10, kindMap = null, heightData = null;
+  const madeAt = new Float32Array(DN * DN);
+  const floors = [], caps = [];
+  /** A cell of the picture of the ground's height is written again, from how it was made and how far it has been moved. */
+  // (what is cut off the land and goes on its way: which block's a cell of ground was, for the grass that rides on it; and each body of blocks)
+  const rideMap = new Uint8Array(DN * DN), riding = [], RIDES = 8, capQ = new THREE.Quaternion(), capV = V(0, 0, 0), capN = V(0, 1, 0);
+  const capBody = (cap, blocks, rank) => { let n = 0, x = 0, z = 0; for (const bl of blocks) { x += bl.mid[0] * bl.cells.size; z += bl.mid[1] * bl.cells.size; n += bl.cells.size; } x /= n; z /= n; const y = cap.planeAt(x, z); return { blocks, rank, p0: V(x, y, z), p1: V(x, y, z), nrm: cap.n.clone(), v: [0, 0], vy: 0, still: 0, age: 0, rest: false, M: new THREE.Matrix4(), Mi: new THREE.Matrix4() }; };
+  // (a body is where its bed was, turned from the sheet's lie to its own and set down at p1)
+  const capPose = (cap, bd) => { capQ.setFromUnitVectors(cap.n, bd.nrm); bd.M.makeRotationFromQuaternion(capQ); capV.copy(bd.p0).applyQuaternion(capQ); bd.M.setPosition(bd.p1.x - capV.x, bd.p1.y - capV.y, bd.p1.z - capV.z); bd.Mi.copy(bd.M).invert(); for (const bl of bd.blocks) { bl.mesh.matrix.copy(bd.M); bl.mesh.matrixWorldNeedsUpdate = true; U.uRide.value[bl.id - 1].copy(bd.M); } };
+  // (its top at a place, for feet at a height: nothing where there is none of it, or where it is overhead and can be walked under)
+  const capW = V(0, 0, 0);
+  const capTop = (x, z, y) => {
+    let best = null;
+    for (const cp of caps) for (const bd of cp.bodies) {
+      const yb = bd.p1.y - (bd.nrm.x * (x - bd.p1.x) + bd.nrm.z * (z - bd.p1.z)) / bd.nrm.y;
+      if (y !== undefined && yb > y + 1.8) continue;
+      capW.set(x, yb, z).applyMatrix4(bd.Mi);
+      const c = Math.floor(((capW.z - MAP.z0) / MAP.size) * DN) * DN + Math.floor(((capW.x - MAP.x0) / MAP.size) * DN);
+      for (const bl of bd.blocks) { const t = bl.cells.get(c); if (t === undefined || t < 0.15) continue; const top = yb + t / bd.nrm.y; if (best === null || top > best) best = top; }
+    }
+    return best;
+  };
+  const show = (c) => { heightData[c * 4 + 3] = THREE.DataUtils.toHalfFloat(rideMap[c]); heightData[c * 4] = THREE.DataUtils.toHalfFloat(madeAt[c] + dugMap[c]); heightData[c * 4 + 1] = THREE.DataUtils.toHalfFloat(dugMap[c]); heightData[c * 4 + 2] = THREE.DataUtils.toHalfFloat(bareMap[c]); };
   // The trees magic can touch: where each is, the boughs of its crown, and what has happened to it. (0 is no tree.)
   const trees = [null], treeData = new Uint8Array(64 * 4), treeTex = new THREE.DataTexture(treeData, 64, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
   treeTex.magFilter = treeTex.minFilter = THREE.NearestFilter;
@@ -119,10 +159,10 @@ export async function createWorld({ air, scene, say, turn }) {
   say('Waking the meadow');
   await turn();
   {
-    const N = 512, h = new Uint16Array(N * N), kind = kindMap = new Uint8Array(N * N * 4);
+    const N = DN, h = heightData = new Uint16Array(N * N * 4), kind = kindMap = new Uint8Array(N * N * 4);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = MAP.x0 + ((i + 0.5) / N) * MAP.size, z = MAP.z0 + ((j + 0.5) / N) * MAP.size, k = (j * N + i) * 4, y = ground(x, z);
-      h[j * N + i] = THREE.DataUtils.toHalfFloat(y);
+      madeAt[j * N + i] = y; h[(j * N + i) * 4] = THREE.DataUtils.toHalfFloat(y);
       // the path, the lanes that leave it for each door, and the yards trodden bare
       const lane = Math.max(sstep(0.95, 0.35, nearLane(x, z) + 0.3 * noise(x * 0.7 + 9, z * 0.7)), 0.8 * sstep(-0.1, 0.6, inside(YARDS, x, z) + 0.5 * noise(x * 0.8, z * 0.8)));
       const path = Math.max(sstep(1.25, 0.5, nearWay(x, z) + 0.35 * noise(x * 0.6, z * 0.6)), lane) * sstep(WATER + 0.05, WATER + 0.35, y), w = wet(x, z);
@@ -134,7 +174,7 @@ export async function createWorld({ air, scene, say, turn }) {
       kind[k] = path * 255; kind[k + 1] = shore * 255; kind[k + 2] = drift * 255; kind[k + 3] = grass * 255;
     }
     const tex = (data, format, type) => { const t = new THREE.DataTexture(data, N, N, format, type); t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
-    U.tHeight.value = tex(h, THREE.RedFormat, THREE.HalfFloatType);
+    U.tHeight.value = tex(h, THREE.RGBAFormat, THREE.HalfFloatType);
     U.tKind.value = tex(kind, THREE.RGBAFormat, THREE.UnsignedByteType);
   }
   // what has been done to the ground: nothing yet. Magic writes here.
@@ -188,13 +228,19 @@ export async function createWorld({ air, scene, say, turn }) {
   // ========================================================================================================= the ground
   say('Rolling out the grass');
   await turn();
-  const landNear = new THREE.PlaneGeometry(MAP.size, MAP.size, 320, 320).rotateX(-Math.PI / 2);
-  { const p = landNear.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, ground(p.getX(i), p.getZ(i))); landNear.computeVertexNormals(); }
+  // (the land near by has a point for each cell of the picture of its height, and is set where the picture says as it
+  // is drawn: so what is dug out of it, or heaped on it, is seen at once and costs nothing more)
+  const landNear = new THREE.PlaneGeometry(MAP.size - DCELL, MAP.size - DCELL, DN - 1, DN - 1).rotateX(-Math.PI / 2);
+  landNear.deleteAttribute('uv');
   const landMat = (near) => {
     const m = shadowed(air, {
       key: `land-${near}`,
       vertexPars: 'varying vec3 vWorld; varying vec3 vNw;',
-      vertex: '#include <begin_vertex>\n  vWorld = position; vNw = normal;',
+      vertex: near ? /* glsl */ `#include <begin_vertex>
+  vec2 lUv = mapUv(position.xz); float lE = 1.0 / ${DN}.0;
+  transformed.y = texture2D(tHeight, lUv).r;
+  float lhx = texture2D(tHeight, lUv + vec2(lE, 0.0)).r - texture2D(tHeight, lUv - vec2(lE, 0.0)).r, lhz = texture2D(tHeight, lUv + vec2(0.0, lE)).r - texture2D(tHeight, lUv - vec2(0.0, lE)).r;
+  vWorld = transformed; vNw = normalize(vec3(-lhx, 2.0 * uMap.w * lE, -lhz));` : '#include <begin_vertex>\n  vWorld = position; vNw = normal;',
       fragmentPars: 'varying vec3 vWorld; varying vec3 vNw;',
       fragment: /* glsl */ `
   vec2 xz = vWorld.xz, uv = mapUv(xz);
@@ -211,13 +257,41 @@ export async function createWorld({ air, scene, say, turn }) {
   lCol = mix(lCol, mix(uAsh * 0.7, vec3(0.2, 0.19, 0.18), smoothstep(0.4, 0.72, aNoise(xz * 1.9 + 11.0)) * 0.7 * lSt.r), max(lSt.r, min(1.0, lSt.b * 1.7)) * 0.92);
   lCol = mix(lCol, uEarth * (0.82 + 0.36 * smoothstep(0.3, 0.7, aNoise(xz * 1.3))), lKind.r);
   lCol = mix(lCol, mix(uSand, uEarth * 0.55, smoothstep(0.3, 0.8, aNoise(xz * 0.8))), lKind.g);
+  // Dug ground. What is under the meadow lies in layers, and a hole shows them as rings down its sides: a dark line of
+  // topsoil under the turf, brown earth, ochre clay, and stony ground at the bottom of a deep one. Earth thrown out
+  // and heaped is loose: brown, and dark where it is damp. (None of it is one flat colour, and its edge is ragged.)
+  vec4 lHt = texture2D(tHeight, uv) * inMap; float lDug = lHt.g, lDeep = max(-lDug, 0.0), lHeap = max(lDug, 0.0);
+  float lBare = smoothstep(0.22, 0.5, lHt.b + (aNoise(xz * 2.1 + 4.0) - 0.5) * 0.4 + (aNoise(xz * 7.0) - 0.5) * 0.15);
+  if (lBare > 0.0) {
+    float lw = lDeep + (aNoise(xz * 0.9 + 5.0) - 0.5) * 0.34 + (aNoise(xz * 4.0 + 9.0) - 0.5) * 0.1;
+    vec3 lE0 = mix(${EARTH[0]}, ${EARTH[1]}, smoothstep(0.16, 0.24, lw));
+    lE0 = mix(lE0, ${EARTH[2]}, smoothstep(0.95, 1.05, lw));
+    lE0 = mix(lE0, ${EARTH[3]}, smoothstep(1.95, 2.08, lw));
+    // (a thin dark seam where one layer gives way to the next; and stones in the lowest)
+    lE0 *= 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.05, abs(lw - 1.0))) - 0.28 * (1.0 - smoothstep(0.0, 0.05, abs(lw - 2.0)));
+    lE0 *= 0.9 + 0.2 * smoothstep(0.2, 0.8, aNoise(xz * 2.3 + 3.0));
+    lE0 = mix(lE0, vec3(0.42, 0.39, 0.35), smoothstep(1.95, 2.1, lw) * smoothstep(0.66, 0.74, aNoise(xz * 2.6 + 40.0)) * 0.6);
+    // (what was thrown out: clods, lighter where they have dried)
+    vec3 lE1 = mix(${EARTH[0]} * 1.7, ${EARTH[1]} * 1.05, smoothstep(0.15, 0.85, aNoise(xz * 1.9 + 13.0)));
+    lE0 = mix(lE0, lE1, smoothstep(0.0, 0.06, lHeap) * (1.0 - smoothstep(0.0, 0.1, lDeep)));
+    // (soot where it was burnt, in streaks: never the whole of it black)
+    lE0 = mix(lE0, uAsh * 1.4, lSt.r * 0.5 * smoothstep(0.4, 0.75, aNoise(xz * 1.1 + 31.0)));
+    lCol = mix(lCol, lE0, lBare);
+  }
   // frost lies on whatever is there: grass, a path, a shore
   lCol = mix(lCol, uFrost * (0.78 + 0.14 * aNoise(xz * 2.2 + 3.0)), lSt.g * 0.85);
-  vec3 lN = normalize(vNw);
-  float lSun = smoothstep(-0.1, 0.55, dot(lN, uSun)) * outgoingLight.g;
-  vec3 lC = lit(lCol, lSun * mix(1.0, 0.62, lKind.a), 1.0) + lCol * lamps(vWorld);
+  vec3 lN = normalize(vNw + lBare * 0.3 * vec3(aNoise(xz * 4.3 + 1.0) - 0.5, 0.0, aNoise(xz * 4.3 + 7.0) - 0.5));
+  // (dug ground shades itself: the side of a hole toward the sun throws its shadow across the floor. The picture of
+  // the ground's height is walked toward the sun a little way, and only where the ground has been dug.)
+  float lSelf = 1.0, lHollow = 0.0;
+  if (lBare > 0.0) for (int i = 1; i <= 9; i++) { vec3 lq = vWorld + vec3(0.0, 0.05, 0.0) + uSun * (float(i) * 0.75); lSelf = min(lSelf, smoothstep(-0.22, 0.03, lq.y - texture2D(tHeight, mapUv(lq.xz)).r)); }
+  // (and a hollow is dark: what lies lower than the ground a pace to each side of it sees less of the sky, and less of the sun)
+  if (lBare > 0.0) { float le = 1.1 * uMap.z; lHollow = clamp((0.25 * (texture2D(tHeight, uv + vec2(le, 0.0)).r + texture2D(tHeight, uv - vec2(le, 0.0)).r + texture2D(tHeight, uv + vec2(0.0, le)).r + texture2D(tHeight, uv - vec2(0.0, le)).r) - vWorld.y) * 1.3, 0.0, 0.8); }
+  float lSun = smoothstep(-0.1, 0.55, dot(lN, uSun)) * outgoingLight.g * lSelf * (1.0 - 0.6 * lHollow);
+  // (the bottom of a hole sees less of the sky)
+  vec3 lC = lit(lCol, lSun * mix(1.0, 0.62, lKind.a * (1.0 - lBare)), (1.0 - 0.55 * smoothstep(0.3, 2.4, lDeep)) * (1.0 - 0.75 * lHollow)) + lCol * lamps(vWorld);
   // where it is alight the ground glows between the blades; and a seal is drawn on it in light
-  float lTurf = (1.0 - lKind.r) * (1.0 - lKind.g);
+  float lTurf = (1.0 - lKind.r) * (1.0 - lKind.g) * (1.0 - lBare);
   lC += vec3(2.2, 0.55, 0.06) * lSt.b * smoothstep(0.35, 0.75, aNoise(xz * 5.0 + uNow * vec2(0.7, 1.3))) * lTurf;
   lC += vec3(1.6, 0.3, 0.03) * lTurf * lSt.r * (1.0 - lSt.b) * smoothstep(0.78, 0.9, aNoise(xz * 9.0 + 17.0)) * (0.5 + 0.5 * sin(uNow * 2.0 + xz.x * 3.0)) * step(lSt.r, 0.98);
   lC += sealLight(xz) * 1.1;
@@ -235,6 +309,28 @@ export async function createWorld({ air, scene, say, turn }) {
     far.frustumCulled = false;
     group.add(near, far);
   }
+  // What is cut off the land (see `cap`): painted as the land is. On top, the green the meadow is where it came from,
+  // as grass is seen from a little way off; beneath, and where it thins to nothing at its edge, the layers of the earth.
+  const capMat = shadowed(air, {
+    key: 'cap', side: THREE.DoubleSide,
+    vertexPars: 'attribute float aThick; attribute float aFace; varying vec3 vWorld; varying vec3 vNw; varying vec2 vHome; varying float vThick; varying float vFace;',
+    vertex: '#include <begin_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * normal); vHome = position.xz; vThick = aThick; vFace = aFace;',
+    fragmentPars: 'varying vec3 vWorld; varying vec3 vNw; varying vec2 vHome; varying float vThick; varying float vFace;',
+    fragment: /* glsl */ `
+  vec3 cRoot, cTip; meadow(vHome, cRoot, cTip);
+  float cw = vThick + (aNoise(vHome * 0.9 + 5.0) - 0.5) * 0.34 + (aNoise(vHome * 4.0 + 9.0) - 0.5) * 0.1;
+  vec3 cE = mix(${EARTH[0]}, ${EARTH[1]}, smoothstep(0.16, 0.24, cw));
+  cE = mix(cE, ${EARTH[2]}, smoothstep(0.95, 1.05, cw));
+  cE = mix(cE, ${EARTH[3]}, smoothstep(1.95, 2.08, cw));
+  cE *= 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.05, abs(cw - 1.0))) - 0.28 * (1.0 - smoothstep(0.0, 0.05, abs(cw - 2.0)));
+  cE *= 0.9 + 0.2 * smoothstep(0.2, 0.8, aNoise(vHome * 2.3 + 3.0));
+  // (the turf: strokes of the meadow's two greens, as its grass is at a distance)
+  vec3 cG = mix(cRoot * 1.3, cTip * 0.82, smoothstep(0.25, 0.7, aNoise(vHome * 3.1) * 0.6 + aNoise(vHome * 9.0 + 4.0) * 0.4));
+  vec3 cCol = vFace > 0.5 ? mix(cE, cG, smoothstep(0.1, 0.32, vThick)) : cE;
+  vec3 cN = normalize(vNw);
+  float cSun = smoothstep(-0.1, 0.55, dot(cN, uSun)) * outgoingLight.g;
+  gl_FragColor = vec4(air(lit(cCol, cSun * (vFace > 0.5 ? 0.8 : 1.0), 1.0) + cCol * lamps(vWorld), vWorld), 1.0);`,
+  });
   // grass in two rings, and the flowers
   group.add(
     createGrass(air, { count: 300000, tile: 30, segs: 4, fade: [10, 15, 6, -100], size: [0.016, 0.42, 0.012], seed: 11 }),
@@ -601,10 +697,10 @@ export async function createWorld({ air, scene, say, turn }) {
   scene.add(lamp, lamp.target);
 
   const [sx, sz] = WAY[0];
-  return Object.assign(world_, {
+  Object.assign(world_, {
     ground, colliders, home: HOME, edge: EDGE, water: WATER, trees, paint,
     /** The ground as it is walked on: frozen water bears a walker. */
-    walk(x, z) { let g = ground(x, z); if (g < WATER && state[(Math.floor((z - MAP.z0) / (MAP.size / STATE)) * STATE + Math.floor((x - MAP.x0) / (MAP.size / STATE))) * 4 + 1] > 110) g = WATER + 0.02; for (const f of floors) if (x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1 && f.y > g) g = f.y; return g; },
+    walk(x, z, y) { let g = ground(x, z); if (caps.length) { const t = capTop(x, z, y); if (t !== null && t > g && (y === undefined || t <= y + 0.75)) g = t; } if (g < WATER && state[(Math.floor((z - MAP.z0) / (MAP.size / STATE)) * STATE + Math.floor((x - MAP.x0) / (MAP.size / STATE))) * 4 + 1] > 110) g = WATER + 0.02; if (!dugAny || dugAt(x, z) > -0.2) for (const f of floors) if (x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1 && f.y > g) g = f.y; return g; },
     /** The parts trees are grown in. */
     parts,
     /** The ground is torn bare about a place (where a tree was pulled up). */
@@ -620,17 +716,344 @@ export async function createWorld({ air, scene, say, turn }) {
       U.tKind.value.needsUpdate = true;
     },
     /** How many times the ground has been torn bare; and back to how it was after only so many of them. */
-    get bared() { return kindMap.bares?.length ?? 0; },
+    bared: 0,
     unbare(n) {
       const all = kindMap.bares ?? [];
-      while (all.length > n) { const b = all.pop(); for (let i = b.k.length - 1; i >= 0; i--) { const k = b.k[i]; kindMap[k] = b.was[i * 3]; kindMap[k + 2] = b.was[i * 3 + 1]; kindMap[k + 3] = b.was[i * 3 + 2]; } }
+      let box = null;
+      while (all.length > n) {
+        const b = all.pop();
+        for (let i = b.k.length - 1; i >= 0; i--) { const k = b.k[i]; kindMap[k] = b.was[i * 3]; kindMap[k + 2] = b.was[i * 3 + 1]; kindMap[k + 3] = b.was[i * 3 + 2]; }
+        // (what was dug is filled again, and what was heaped taken away)
+        if (b.cap) b.cap.drop();
+        if (b.dug) { for (let i = b.dug.c.length - 1; i >= 0; i--) { const c = b.dug.c[i]; dugMap[c] = b.dug.was[i]; bareMap[c] = b.dug.bare[i]; show(c); } box = box ? [Math.min(box[0], b.box[0]), Math.min(box[1], b.box[1]), Math.max(box[2], b.box[2]), Math.max(box[3], b.box[3])] : [...b.box]; }
+      }
       U.tKind.value.needsUpdate = true;
+      if (box) { dugAny = dugMap.some((v) => v !== 0); U.tHeight.value.needsUpdate = true; world_.onDig?.(box); }
+    },
+    /**
+     * The ground is dug out about a place: a bowl `r` across its half and `depth` deep, steep under its edge, with
+     * a lip of earth thrown up round it and streaks of it flung further. No two are the same shape. Nothing grows in
+     * it. It is put back with the rest (`unbare`), last dug first.
+     */
+    dig(x, z, r, depth, { lip = 0.17 * depth, rays = 1 } = {}) {
+      const at = (v, o) => Math.floor(((v - o) / MAP.size) * DN), far = r * 2.4, sd = x * 0.37 + z * 0.73;
+      const kept = { k: [], was: [], dug: { c: [], was: [], bare: [] }, box: [x - far, z - far, x + far, z + far] };
+      (kindMap.bares ??= []).push(kept);
+      // (no deeper than a little way into the water under the meadow)
+      const room = ground(x, z) - (WATER - SUNK + 0.1), deep = Math.min(depth, Math.max(0.4, room * 0.94)), k0 = deep / depth;
+      for (let j = Math.max(0, at(z - far, MAP.z0)); j <= Math.min(DN - 1, at(z + far, MAP.z0)); j++) for (let i = Math.max(0, at(x - far, MAP.x0)); i <= Math.min(DN - 1, at(x + far, MAP.x0)); i++) {
+        const px = MAP.x0 + (i + 0.5) * DCELL, pz = MAP.z0 + (j + 0.5) * DCELL, dx = px - x, dz = pz - z, d = Math.hypot(dx, dz);
+        if (d > far) continue;
+        const ax = dx / (d || 1), az = dz / (d || 1);
+        // (its edge is not a circle: it wanders in and out as it goes round)
+        const wob = 1 + 0.2 * (noise(ax * 1.6 + sd, az * 1.6 - sd) - 0.5) + 0.1 * (noise(ax * 4.3 - sd, az * 4.3 + sd) - 0.5), u = d / (r * wob);
+        let dl = 0;
+        // (the bowl: steep under its edge, and its floor not level)
+        if (u < 1) dl -= deep * (1 - u ** 2.4) * (0.9 + 0.2 * noise(px * 0.4 + 7, pz * 0.4)) + 0.16 * (noise(px * 1.1, pz * 1.1 + 3) - 0.5) * (1 - u);
+        // (the lip: a bank just outside the edge, higher in some places than others; beyond it a thin litter of earth, and streaks of what was flung furthest)
+        const bank = 0.65 + 0.7 * noise(ax * 2.2 + sd * 2, az * 2.2 + 9), ray = sstep(0.5, 0.74, noise(ax * 9 + sd, az * 9 - 5)) * sstep(2.35, 1.3, u) * sstep(1.0, 1.25, u);
+        dl += k0 * (lip * Math.exp(-(((u - 1.12) / 0.2) ** 2)) * bank + 0.05 * sstep(1.9, 1.15, u) * sstep(0.95, 1.1, u) + rays * 0.08 * ray * (0.5 + noise(px * 2.3, pz * 2.3)));
+        // (and how much of the turf is gone: all of it in the bowl and on the bank, less and less beyond, and along the streaks)
+        const gone = Math.max(sstep(1.62, 1.22, u + 0.34 * (noise(px * 0.8 + 11, pz * 0.8) - 0.5)), 0.9 * ray);
+        const c = j * DN + i, k = c * 4, was = dugMap[c], bareWas = bareMap[c];
+        const now = Math.min(1.5, Math.max(Math.min(was, WATER - SUNK - madeAt[c]), was + dl)), bare = Math.max(bareWas, gone);
+        if (now === was && bare === bareWas) continue;
+        kept.dug.c.push(c); kept.dug.was.push(was); kept.dug.bare.push(bareWas); dugMap[c] = now; bareMap[c] = bare; show(c);
+        const f = sstep(0.15, 0.6, bare);
+        if (f > 0) { kept.k.push(k); kept.was.push(kindMap[k], kindMap[k + 2], kindMap[k + 3]); kindMap[k + 2] *= 1 - f; kindMap[k + 3] *= 1 - f; }
+      }
+      dugAny = true;
+      U.tHeight.value.needsUpdate = true; U.tKind.value.needsUpdate = true;
+      world_.onDig?.(kept.box);
+      return kept.dug.c.length;
+    },
+    /**
+     * The ground is gashed along a line (points [x, z], in order): a furrow `w` to either side and `depth` deep at
+     * its middle, its sides thrown up a little, wider in some places than others. Put back with the rest (`unbare`).
+     * `small`: how finely the physics is to follow it (m).
+     */
+    gash(pts, w, depth, { lip = 0.16 * depth, small = 2 } = {}) {
+      if (pts.length < 2) return 0;
+      const at = (v, o) => Math.floor(((v - o) / MAP.size) * DN), far = w * 2.4;
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+      for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+      const kept = { k: [], was: [], dug: { c: [], was: [], bare: [] }, box: [x0 - far, z0 - far, x1 + far, z1 + far] };
+      (kindMap.bares ??= []).push(kept);
+      const seen = new Map();
+      // (each stretch of the line in turn: the cells near it, and for each how near the line it is, kept if nearer than by any other stretch)
+      for (let q = 0; q < pts.length - 1; q++) {
+        const [ax, az] = pts[q], [bx, bz] = pts[q + 1], ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+        if (l2 > 49 || l2 < 1e-6) continue;
+        for (let j = Math.max(0, at(Math.min(az, bz) - far, MAP.z0)); j <= Math.min(DN - 1, at(Math.max(az, bz) + far, MAP.z0)); j++) for (let i = Math.max(0, at(Math.min(ax, bx) - far, MAP.x0)); i <= Math.min(DN - 1, at(Math.max(ax, bx) + far, MAP.x0)); i++) {
+          const px = MAP.x0 + (i + 0.5) * DCELL, pz = MAP.z0 + (j + 0.5) * DCELL, t = Math.min(1, Math.max(0, ((px - ax) * ex + (pz - az) * ez) / l2)), d = Math.hypot(px - ax - ex * t, pz - az - ez * t), c = j * DN + i;
+          if (d < far && d < (seen.get(c) ?? 1e9)) seen.set(c, d);
+        }
+      }
+      for (const [c, d] of seen) {
+        const i = c % DN, j = (c - i) / DN, px = MAP.x0 + (i + 0.5) * DCELL, pz = MAP.z0 + (j + 0.5) * DCELL;
+        const u = d / (w * (0.85 + 0.3 * noise(px * 0.35 + 3, pz * 0.35 + 8)));
+        let dl = 0;
+        if (u < 1) dl -= depth * (1 - u) ** 1.2 * (0.8 + 0.4 * noise(px * 0.8, pz * 0.8 + 5));
+        dl += lip * Math.exp(-(((u - 1.3) / 0.3) ** 2)) * (0.4 + 1.2 * noise(px * 1.3 + 9, pz * 1.3));
+        const gone = sstep(2.0, 1.45, u + 0.4 * (noise(px * 1.1 + 11, pz * 1.1) - 0.5)), k = c * 4, was = dugMap[c], bareWas = bareMap[c];
+        const now = Math.min(1.5, Math.max(Math.min(was, WATER - SUNK - madeAt[c]), was + dl)), bare = Math.max(bareWas, gone);
+        if (now === was && bare === bareWas) continue;
+        kept.dug.c.push(c); kept.dug.was.push(was); kept.dug.bare.push(bareWas); dugMap[c] = now; bareMap[c] = bare; show(c);
+        const f = sstep(0.15, 0.6, bare);
+        if (f > 0) { kept.k.push(k); kept.was.push(kindMap[k], kindMap[k + 2], kindMap[k + 3]); kindMap[k + 2] *= 1 - f; kindMap[k + 3] *= 1 - f; }
+      }
+      dugAny = true;
+      U.tHeight.value.needsUpdate = true; U.tKind.value.needsUpdate = true;
+      world_.onDig?.(kept.box, small);
+      return kept.dug.c.length;
+    },
+    /**
+     * A sheet cuts the land (the Cleave's: from `eye`, facing up along `n`, swept from `e1` round to `e2` by `theta`,
+     * as far as `reach`). Whatever of the ground stands above it, a rise or the top of a hill, is taken off: the land
+     * there is lowered to the sheet, and what was above it becomes a piece of its own, its turf on top and the layers
+     * of the earth on its underside, as on the face it was cut from. That piece is lifted, hangs a moment, and goes
+     * the way `slide` says, in blocks that break off as they lose what is under them (`slide`, below).
+     * Says whether anything was taken off. (Only a sheet that lies somewhat level takes a top off; not under buildings.)
+     */
+    cap({ eye, n, e1, e2, theta, reach, slide }) {
+      if (n.y < 0.3) return false;
+      const d0 = n.dot(eye), planeAt = (x, z) => (d0 - n.x * x - n.z * z) / n.y, at = (v, o) => Math.floor(((v - o) / MAP.size) * DN);
+      const i0 = Math.max(1, at(eye.x - reach, MAP.x0)), i1 = Math.min(DN - 2, at(eye.x + reach, MAP.x0)), j0 = Math.max(1, at(eye.z - reach, MAP.z0)), j1 = Math.min(DN - 2, at(eye.z + reach, MAP.z0));
+      const all = new Map();
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const c = j * DN + i, x = MAP.x0 + (i + 0.5) * DCELL, z = MAP.z0 + (j + 0.5) * DCELL, y = planeAt(x, z), t = madeAt[c] + dugMap[c] - y;
+        if (t < 0.25) continue;
+        // (within the sweep of the stroke, and no further than it reaches)
+        const vx = x - eye.x, vy = y - eye.y, vz = z - eye.z, far = Math.hypot(vx, vy, vz), a = Math.atan2(vx * e2.x + vy * e2.y + vz * e2.z, vx * e1.x + vy * e1.y + vz * e1.z);
+        if (far > reach || a < -0.03 || a > theta + 0.03) continue;
+        if (PADS.some((p) => Math.abs(x - p.x) < p.hx + p.fall && Math.abs(z - p.z) < p.hz + p.fall)) continue;
+        // (the hill only, for now: across the meadow a sheet took off every rise behind the buildings, which is not good enough yet)
+        if (!onHill(x, z)) continue;
+        all.set(c, t);
+      }
+      // (each rise the sheet goes through is a piece of its own: cells that touch are of one piece)
+      const pieces = [];
+      for (const c0 of all.keys()) {
+        if (!all.has(c0) || all.get(c0) < 0) continue;
+        const cells = new Map(), stack = [c0];
+        while (stack.length) { const c = stack.pop(), t = all.get(c); if (t === undefined || t < 0) continue; cells.set(c, t); all.set(c, -1); stack.push(c + 1, c - 1, c + DN, c - DN); }
+        let top = 0; for (const t of cells.values()) top = Math.max(top, t);
+        if (cells.size >= 80 && top >= 1.4) pieces.push(cells);
+      }
+      if (!pieces.length) return false;
+      let told = null;
+      const flat = Math.hypot(slide.x, slide.z) || 1, way = [slide.x / flat, slide.z / flat];
+      const xz = (c) => { const i = c % DN; return [MAP.x0 + (i + 0.5) * DCELL, MAP.z0 + ((c - i) / DN + 0.5) * DCELL]; };
+      for (const thick of pieces) {
+        // (each block has a number of its own, for the grass that rides on it: with none left, this rise is not cut)
+        const free = []; for (let id = 1; id <= RIDES; id++) if (!riding[id]) free.push(id);
+        if (!free.length) continue;
+        let most = 0, s0 = 1e9, s1 = -1e9, mx = 0, mz = 0; const lo = [1e9, 1e9], hi = [-1e9, -1e9];
+        for (const [c, t] of thick) { const i = c % DN, j = (c - i) / DN, [x, z] = xz(c), s = x * way[0] + z * way[1]; most = Math.max(most, t); s0 = Math.min(s0, s); s1 = Math.max(s1, s); mx += x; mz += z; lo[0] = Math.min(lo[0], i); lo[1] = Math.min(lo[1], j); hi[0] = Math.max(hi[0], i); hi[1] = Math.max(hi[1], j); }
+        // ---- it is one piece until it breaks, and where it can break is settled now: in bands across the way it will go ----
+        const nb = Math.max(1, Math.min(free.length, 6, Math.round((s1 - s0) / 11)));
+        const bandOf = (c) => { const [x, z] = xz(c); return Math.max(0, Math.min(nb - 1, Math.floor(((x * way[0] + z * way[1] - s0) / (s1 - s0 + 1e-6)) * nb))); };
+        const bandAt = new Map(); for (const c of thick.keys()) bandAt.set(c, bandOf(c));
+        const quadBand = (i, j) => { const a = j * DN + i; for (const c of [a, a + 1, a + DN, a + DN + 1]) { const b = bandAt.get(c); if (b !== undefined) return b; } return -1; };
+        const blocks = [];
+        for (let b = 0; b < nb; b++) {
+          const cells = new Map(); for (const [c, t] of thick) if (bandAt.get(c) === b) cells.set(c, t);
+          if (!cells.size) continue;
+          // over every cell that has any of it at a corner, a top (the land as it was) and an underside (the sheet);
+          // and where the next band begins, a face that is only seen once they have parted
+          const index = new Map(), pos = [], nor = [], th = [], face = [], tri = [];
+          const vert = (i, j, top) => {
+            const key = (j * DN + i) * 2 + (top ? 1 : 0);
+            let v = index.get(key);
+            if (v !== undefined) return v;
+            const c = j * DN + i, x = MAP.x0 + (i + 0.5) * DCELL, z = MAP.z0 + (j + 0.5) * DCELL, y = planeAt(x, z), t = thick.get(c) ?? 0;
+            v = pos.length / 3; index.set(key, v);
+            pos.push(x, top ? y + t : y, z); th.push(t); face.push(top ? 1 : 0);
+            if (top) { const hx = (madeAt[c + 1] + dugMap[c + 1] - madeAt[c - 1] - dugMap[c - 1]) / (2 * DCELL), hz = (madeAt[c + DN] + dugMap[c + DN] - madeAt[c - DN] - dugMap[c - DN]) / (2 * DCELL), l = Math.hypot(hx, 1, hz); nor.push(-hx / l, 1 / l, -hz / l); } else nor.push(-n.x, -n.y, -n.z);
+            return v;
+          };
+          const wall = (i, j, i2, j2, nx, nz) => {
+            const add = (i, j, top) => { const c = j * DN + i, x = MAP.x0 + (i + 0.5) * DCELL, z = MAP.z0 + (j + 0.5) * DCELL, y = planeAt(x, z), t = thick.get(c) ?? 0, v = pos.length / 3; pos.push(x, top ? y + t : y, z); th.push(top ? 0.02 : t); face.push(0); nor.push(nx, 0.25, nz); return v; };
+            const a = add(i, j, true), b2 = add(i2, j2, true), c = add(i, j, false), d = add(i2, j2, false);
+            tri.push(a, c, b2, b2, c, d);
+          };
+          for (let j = lo[1] - 1; j <= hi[1]; j++) for (let i = lo[0] - 1; i <= hi[0]; i++) {
+            if (quadBand(i, j) !== b) continue;
+            const a = vert(i, j, true), b2 = vert(i + 1, j, true), c = vert(i, j + 1, true), d = vert(i + 1, j + 1, true);
+            tri.push(a, c, b2, b2, c, d);
+            const e = vert(i, j, false), f = vert(i + 1, j, false), g = vert(i, j + 1, false), h = vert(i + 1, j + 1, false);
+            tri.push(e, f, g, f, h, g);
+            const r = quadBand(i + 1, j), l = quadBand(i - 1, j), u = quadBand(i, j + 1), dn = quadBand(i, j - 1);
+            if (r >= 0 && r !== b) wall(i + 1, j, i + 1, j + 1, 1, 0);
+            if (l >= 0 && l !== b) wall(i, j, i, j + 1, -1, 0);
+            if (u >= 0 && u !== b) wall(i, j + 1, i + 1, j + 1, 0, 1);
+            if (dn >= 0 && dn !== b) wall(i, j, i + 1, j, 0, -1);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+          geo.setAttribute('aThick', new THREE.Float32BufferAttribute(th, 1)); geo.setAttribute('aFace', new THREE.Float32BufferAttribute(face, 1));
+          geo.setIndex(tri);
+          const mesh = new THREE.Mesh(geo, capMat);
+          // (it throws a shadow and takes none: thin as it is at its edges, its own shadow fell on it in stripes)
+          mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = false; mesh.matrixAutoUpdate = false;
+          group.add(mesh);
+          const id = free.shift(), some = [];
+          let q = 0, bx = 0, bz = 0;
+          for (const c of cells.keys()) { const [x, z] = xz(c); bx += x; bz += z; if (q++ % 5 === 0) some.push([x, z]); rideMap[c] = id; }
+          riding[id] = true;
+          blocks.push({ id, mesh, cells, some, mid: [bx / cells.size, bz / cells.size], un: 0 });
+        }
+        // ---- the land under it: lowered to the sheet, bare. Its grass is not taken away: it rides on the blocks (rideMap) ----
+        const kept = { k: [], was: [], dug: { c: [], was: [], bare: [] }, box: [MAP.x0 + lo[0] * DCELL - 2, MAP.z0 + lo[1] * DCELL - 2, MAP.x0 + (hi[0] + 1) * DCELL + 2, MAP.z0 + (hi[1] + 1) * DCELL + 2] };
+        (kindMap.bares ??= []).push(kept);
+        for (const [c, t] of thick) { kept.dug.c.push(c); kept.dug.was.push(dugMap[c]); kept.dug.bare.push(bareMap[c]); dugMap[c] -= t; bareMap[c] = 1; show(c); }
+        dugAny = true;
+        U.tHeight.value.needsUpdate = true;
+        const cap = {
+          n: n.clone(), planeAt, way, steep: Math.sqrt(Math.max(0, 1 - n.y * n.y)), t: 0, phase: 'hang', blocks, bodies: [], rank: 0, most, mid: [mx / thick.size, mz / thick.size], dead: false,
+          drop() {
+            for (const bl of blocks) { group.remove(bl.mesh); bl.mesh.geometry.dispose(); riding[bl.id] = false; U.uRide.value[bl.id - 1].identity(); for (const c of bl.cells.keys()) { rideMap[c] = 0; show(c); } }
+            cap.dead = true; const q = caps.indexOf(cap); if (q >= 0) caps.splice(q, 1); U.tHeight.value.needsUpdate = true;
+          },
+        };
+        cap.bodies.push(capBody(cap, [...blocks], 1e9));
+        kept.cap = cap; caps.push(cap);
+        world_.onCap?.((x, z) => thick.has(at(z, MAP.z0) * DN + at(x, MAP.x0)), slide);
+        world_.onDig?.(kept.box, 2);
+        told = { pieces: pieces.length, blocks: (told?.blocks ?? 0) + blocks.length, cells: (told?.cells ?? 0) + thick.size, most: Math.max(told?.most ?? 0, most), mid: cap.mid };
+      }
+      return told;
+    },
+    /**
+     * What was cut off the land goes on its way: `real` seconds by the clock on the wall (while it hangs), `dt` by the
+     * world's. It is not worked out by the engine that works out stones: each body of blocks is one stiff thing that
+     * lies on the ground under it (a plane laid through the ground there, lifted clear of the highest of it), slides
+     * as that ground slopes, slowly on turf and easily on a fresh cut, and breaks where it was always going to break
+     * when the block at its end has little left under it. What comes to rest becomes ground.
+     */
+    slide(dt, real, fx, heave) {
+      let moving = 0;
+      const at = (v, o) => Math.floor(((v - o) / MAP.size) * DN);
+      const dust = (x, y, z, n, big) => { if (fx) for (let i = 0; i < n; i++) fx.spawn({ kind: 2, x: x + fx.rnd(1.5), y: y + 0.3, z: z + fx.rnd(1.5), vx: fx.rnd(2), vy: 0.6 + 1.6 * Math.random(), vz: fx.rnd(2), life: 1.6 + 1.4 * Math.random(), size: big ? [1.8, 7] : [1.2, 4.5], colour: [0.5, 0.4, 0.3], alpha: 0.38, drag: 0.85 }); };
+      for (const cp of [...caps]) {
+        if (cp.phase === 'done') continue;
+        moving++;
+        cp.t += cp.phase === 'hang' ? real : dt;
+        if (cp.phase === 'hang') {
+          // (lifted off its bed quickly, and held: as what the Cleave cuts off a building is)
+          const u = Math.min(1, cp.t / 0.2), e = 1 - (1 - u) ** 3, bd = cp.bodies[0];
+          bd.p1.copy(bd.p0).addScaledVector(cp.n, 0.7 * e); capPose(cp, bd);
+          if (cp.t >= 1.0) { cp.phase = 'go'; cp.t = 0; const v0 = 2.2 + 6 * cp.steep; bd.v[0] = cp.way[0] * v0; bd.v[1] = cp.way[1] * v0; }
+          continue;
+        }
+        let awake = 0;
+        for (const bd of [...cp.bodies]) {
+          if (bd.rest) continue;
+          awake++; bd.age += dt;
+          bd.p1.x += bd.v[0] * dt; bd.p1.z += bd.v[1] * dt; capPose(cp, bd);
+          // ---- what is under it: the ground, and any block that broke off before it and lies in its way ----
+          const pts = [], multi = bd.blocks.length > 1;
+          let bed = 0, hits = 0;
+          for (const bl of bd.blocks) {
+            bl.un = 0;
+            for (const [x, z] of bl.some) {
+              capV.set(x, cp.planeAt(x, z), z).applyMatrix4(bd.M);
+              let g = Math.max(ground(capV.x, capV.z), WATER - 0.4);
+              for (const o of cp.bodies) {
+                if (o === bd || (!o.rest && o.rank >= bd.rank)) continue;
+                const hx = capV.x - (o.p1.x - o.p0.x), hz = capV.z - (o.p1.z - o.p0.z), c = at(hz, MAP.z0) * DN + at(hx, MAP.x0);
+                for (const ob of o.blocks) { const t = ob.cells.get(c); if (t !== undefined) g = Math.max(g, o.p1.y - (o.nrm.x * (capV.x - o.p1.x) + o.nrm.z * (capV.z - o.p1.z)) / o.nrm.y + t); }
+              }
+              // (what stands a metre over its underside is a wall to it, the block ahead or the land: it stops there, and does not climb it)
+              if (g > capV.y + 1.0) { if ((capV.x - bd.p1.x) * bd.v[0] + (capV.z - bd.p1.z) * bd.v[1] > 0) hits++; g = capV.y; }
+              const held = g >= capV.y - 0.5;
+              if (!held) bl.un++;
+              const ci = at(capV.x, MAP.x0), cj = at(capV.z, MAP.z0);
+              if (ci >= 0 && cj >= 0 && ci < DN && cj < DN && bareMap[cj * DN + ci] > 0.5) bed++;
+              pts.push([capV.x - bd.p1.x, capV.z - bd.p1.z, g, held]);
+            }
+          }
+          // (while it is of several blocks it lies on what holds it, and the rest of it hangs; one block lies on all that is under it)
+          let use = multi ? pts.filter((p) => p[3]) : pts;
+          if (use.length < Math.max(3, 0.15 * pts.length)) use = pts;
+          let sx = 0, sz = 0, sg = 0, sxx = 0, szz = 0, sxz = 0, sxg = 0, szg = 0; const N = use.length;
+          for (const [x, z, g] of use) { sx += x; sz += z; sg += g; sxx += x * x; szz += z * z; sxz += x * z; sxg += x * g; szg += z * g; }
+          const det = sxx * (szz * N - sz * sz) - sxz * (sxz * N - sz * sx) + sx * (sxz * sz - szz * sx);
+          let a = 0, b = 0, c = sg / N;
+          if (Math.abs(det) > 1e-3) {
+            a = (sxg * (szz * N - sz * sz) - sxz * (szg * N - sz * sg) + sx * (szg * sz - szz * sg)) / det;
+            b = (sxx * (szg * N - sz * sg) - sxg * (sxz * N - sz * sx) + sx * (sxz * sg - szg * sx)) / det;
+            c = (sxx * (szz * sg - sz * szg) - sxz * (sxz * sg - szg * sx) + sxg * (sxz * sz - szz * sx)) / det;
+          }
+          const tilt = Math.hypot(a, b); if (tilt > 1.2) { a *= 1.2 / tilt; b *= 1.2 / tilt; }
+          let lift = -1e9; for (const [x, z, g] of pts) lift = Math.max(lift, g - (a * x + b * z + c));
+          if (lift > 0.05) c += lift - 0.05;
+          capN.set(-a, 1, -b).normalize();
+          const off = bd.nrm.angleTo(capN);
+          bd.nrm.lerp(capN, 1 - Math.exp(-6 * dt)).normalize();
+          // ---- it falls to that, or is lifted onto it ----
+          let grounded = true;
+          if (bd.p1.y > c + 0.02) {
+            bd.vy -= 9.8 * dt; bd.p1.y += bd.vy * dt; grounded = bd.p1.y < c + 0.25;
+            if (bd.p1.y <= c) {
+              if (bd.vy < -3) { for (const bl of bd.blocks) for (let i = 0; i < bl.some.length; i += 4) { capV.set(bl.some[i][0], cp.planeAt(bl.some[i][0], bl.some[i][1]), bl.some[i][1]).applyMatrix4(bd.M); dust(capV.x, capV.y, capV.z, 1, true); if (i % 16 === 0) heave?.(capV.x, capV.z, 1.2, { sods: 0, clods: 2, power: 0.5 }); } }
+              bd.p1.y = c; bd.vy = 0;
+            }
+          } else { bd.p1.y += Math.min(c - bd.p1.y, 8 * dt); bd.vy = 0; }
+          // ---- and goes as the ground under it slopes: easily on the fresh cut, hardly on turf ----
+          let sp = Math.hypot(bd.v[0], bd.v[1]);
+          if (grounded) {
+            const mu = 0.42 - 0.32 * (bed / Math.max(1, pts.length)), fr = mu * 9.8 * bd.nrm.y, ax = 9.8 * bd.nrm.y * bd.nrm.x, az = 9.8 * bd.nrm.y * bd.nrm.z;
+            if (sp < 0.2 && Math.hypot(ax, az) <= fr) { bd.v[0] = bd.v[1] = 0; sp = 0; } else {
+              bd.v[0] += ax * dt; bd.v[1] += az * dt; sp = Math.hypot(bd.v[0], bd.v[1]);
+              const k = sp > 0 ? Math.min(16, Math.max(0, sp - fr * dt)) / sp : 0; bd.v[0] *= k; bd.v[1] *= k; sp *= k;
+            }
+          }
+          if (hits >= 3) { bd.v[0] = bd.v[1] = 0; sp = 0; }
+          // (earth and dust shaken off it as it goes)
+          if (sp > 0.5 && Math.random() < 6 * dt * bd.blocks.length) { const bl = bd.blocks[Math.floor(Math.random() * bd.blocks.length)], [x, z] = bl.some[Math.floor(Math.random() * bl.some.length)]; capV.set(x, cp.planeAt(x, z), z).applyMatrix4(bd.M); dust(capV.x, capV.y, capV.z, 1, false); }
+          // ---- the block at an end with little left under it breaks off, and is a body of its own ----
+          if (multi && grounded) {
+            for (const bl of [bd.blocks[bd.blocks.length - 1], bd.blocks[0]]) {
+              if (bd.blocks.length < 2 || bl.un / bl.some.length < 0.55) continue;
+              const nw = capBody(cp, [bl], cp.rank++);
+              nw.nrm.copy(bd.nrm); nw.p1.copy(nw.p0).applyMatrix4(bd.M); nw.v[0] = bd.v[0]; nw.v[1] = bd.v[1]; nw.vy = bd.vy;
+              bd.blocks.splice(bd.blocks.indexOf(bl), 1);
+              const left = capBody(cp, bd.blocks, bd.rank); left.p1.copy(left.p0).applyMatrix4(bd.M); bd.p0.copy(left.p0); bd.p1.copy(left.p1);
+              cp.bodies.push(nw); capPose(cp, nw); capPose(cp, bd);
+              for (let i = 0; i < bl.some.length; i += 3) { capV.set(bl.some[i][0], cp.planeAt(bl.some[i][0], bl.some[i][1]), bl.some[i][1]).applyMatrix4(nw.M); dust(capV.x, capV.y, capV.z, 1, true); }
+              heave?.(nw.p1.x, nw.p1.z, 2.5, { sods: 2, clods: 6, power: 0.6 });
+              break;
+            }
+          }
+          // ---- at rest it stays what it is, a block lying on the land: stood on and not walked through (capTop), the land under it untouched ----
+          bd.still = grounded && sp < 0.05 && off < 0.03 ? bd.still + dt : 0;
+          if (bd.still > 0.5 || bd.age > 16) {
+            bd.rest = true; bd.v[0] = bd.v[1] = 0;
+          }
+          capPose(cp, bd);
+        }
+        if (!awake) cp.phase = 'done';
+      }
+      return moving;
+    },
+    /** How far the ground at a place has been moved from how it was made (m): below 0 dug, above 0 heaped. */
+    dugAt,
+    onHill,
+    /** Feet are kept out of what was cut off the land where its face is too high to step up: put back where they last stood clear. */
+    capBlock(f) {
+      if (!caps.length) return;
+      const high = (x, z) => { const t = capTop(x, z, f.y); return t !== null && t > f.y + 0.75 && t > ground(x, z) + 0.75; };
+      if (!high(f.x, f.z)) { f.capOk = [f.x, f.z]; return; }
+      // (unless where they stood is in it too: a block has come over them, and they may walk out)
+      if (!f.capOk || high(f.capOk[0], f.capOk[1])) return;
+      if (!high(f.x, f.capOk[1])) f.z = f.capOk[1]; else if (!high(f.capOk[0], f.z)) f.x = f.capOk[0]; else { f.x = f.capOk[0]; f.z = f.capOk[1]; }
     },
     /** A terrace is laid: it is walked on at its own height, and nothing grows through it. */
     pave(f) {
       floors.push(f);
       const at = (v, o) => Math.floor(((v - o) / MAP.size) * 512);
-      for (let j = Math.max(0, at(f.z0 - 0.4, MAP.z0)); j <= Math.min(511, at(f.z1 + 0.4, MAP.z0)); j++) for (let i = Math.max(0, at(f.x0 - 0.4, MAP.x0)); i <= Math.min(511, at(f.x1 + 0.4, MAP.x0)); i++) { kindMap[(j * 512 + i) * 4 + 2] = 0; kindMap[(j * 512 + i) * 4 + 3] = 0; }
+      for (let j = Math.max(0, at(f.z0 - 0.4, MAP.z0)); j <= Math.min(511, at(f.z1 + 0.4, MAP.z0)); j++) for (let i = Math.max(0, at(f.x0 - 0.4, MAP.x0)); i <= Math.min(511, at(f.x1 + 0.4, MAP.x0)); i++) { kindMap[(j * 512 + i) * 4] = 255; kindMap[(j * 512 + i) * 4 + 2] = 0; kindMap[(j * 512 + i) * 4 + 3] = 0; }
       U.tKind.value.needsUpdate = true;
     },
     /** What has been done to the ground, for whoever works on it: the numbers, how to find a place in them, and how to say they changed. */
@@ -687,5 +1110,8 @@ export async function createWorld({ air, scene, say, turn }) {
       U.uPush.value[0].set(feet.x, feet.z, 1.1, 0.5 + 0.25 * Math.min(1, speed / 4));
     },
   });
+  // (asked afresh each time: a number copied once would never change)
+  Object.defineProperty(world_, 'bared', { get: () => kindMap.bares?.length ?? 0 });
+  return world_;
 }
 const world_ = {};

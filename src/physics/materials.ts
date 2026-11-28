@@ -6,7 +6,7 @@
 // Units: lengths in metres, density in tonnes per cubic metre (so masses are in tonnes and forces
 // in kN as far as the solver is concerned: only ratios matter to it).
 
-export type Mat = 'timber' | 'board' | 'brick' | 'stone' | 'glass' | 'steel' | 'tile' | 'plaster' | 'ground';
+export type Mat = 'timber' | 'board' | 'brick' | 'stone' | 'glass' | 'steel' | 'tile' | 'plaster' | 'ground' | 'earth';
 
 export interface MatInfo {
   density: number;
@@ -31,6 +31,8 @@ export const MATS: Record<Mat, MatInfo> = {
   tile: { density: 1.9, friction: 0.7, sound: 'brick', hardness: 0, dust: 0xa88c78, worth: 0.6 },
   plaster: { density: 1.3, friction: 0.7, sound: 'plaster', hardness: 0, dust: 0xe8e0d0, worth: 1 },
   ground: { density: 0, friction: 0.9, sound: 'concrete', hardness: 3, dust: 0x9a8a70, worth: 0 },
+  // What the meadow is made of, broken out of it: sods and clods
+  earth: { density: 1.5, friction: 0.95, sound: 'plaster', hardness: 0, dust: 0x80603f, worth: 0 },
 };
 
 /** How two pieces are joined. */

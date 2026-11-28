@@ -12,13 +12,15 @@ import { World } from 'three-avbd';
 import { shadowed } from './air.js';
 import { conj, qmul, rotate } from './physics/builder.ts';
 import { plan } from './structures.js';
-import { DT, GRAVITY, ITERATIONS, Structure } from './physics/structure.ts';
+import { DT, GRAVITY, GROUND_GROUP, ITERATIONS, Structure } from './physics/structure.ts';
+import { MATS } from './physics/materials.ts';
 
 const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What each piece is painted as, and its colour: 0 stone, 1 timber, 2 plaster, 3 tile (8 the same, lying the other way), 4 boards, 5 brick, 6 paving, 7 hay, 9 cloth. */
 function lookOf(p) {
   const r = p.role, m = p.mat;
+  if (m === 'earth') return [r === 'sod' ? 11 : 12, '#80603f'];
   if (r === 'paving') return [6, '#b7ab96'];
   if (r === 'footing') return [0, '#8d877b'];
   if (m === 'stone') return [0, { fieldstone: '#9a9488', kerb: '#9a9488', base: '#958e80', band: '#8f897c', quoin: '#d8cfb9', ashlar: '#cdc3ac', drum: '#d2c8b1', foot: '#c3b9a2', cap: '#8f8a80' }[r] ?? '#b3a995'];
@@ -50,7 +52,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   const ox = 0, oy = 0, oz = 0, toPhys = (p) => [p.x, -p.z, p.y];
   const { builder: built, floors } = plan((x, z) => meadow.ground(x, z), meadow.trees, meadow.parts);
   for (const f of floors) meadow.pave(f);
-  const MAX = Math.ceil((built.pieces.length + 64) / 256) * 256;
+  const TILES = 2304, MAX = Math.ceil((built.pieces.length + 64 + TILES) / 256) * 256;
   const world = await World.create({ device, maxBodies: MAX, gravity: [0, 0, -GRAVITY], iterations: ITERATIONS, dt: DT });
   world.maxSubsteps = 2;
   // (room for a collapse's contacts up front: grown in doublings while everything comes down, each is a hitch)
@@ -108,7 +110,18 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   float grey = 1.0, glow = 0.0;
   // how far above the ground this is: the foot of a wall is damp, and green
   float pUp = vWorld.y - texture2D(tHeight, mapUv(vWorld.xz)).r, damp = 1.0 - smoothstep(0.0, 1.5, pUp + (aNoise(vWorld.xz * 1.7 + vWorld.y) - 0.5) * 0.9);
-  if (look > 9.5) {
+  if (look > 10.5) {
+    // earth broken out of the meadow: clods all through, a darker line of topsoil under the face that was uppermost,
+    // and on a sod that face still has its turf, the green of the meadow where it lies
+    pAlb = vTint * (0.78 + 0.4 * smoothstep(0.25, 0.75, aNoise3(vLocal * 3.2 + vSeed * 20.0))) * (0.9 + 0.2 * vSeed.x);
+    float eTop = vHalf.z - vLocal.z + (aNoise(uv * 4.0 + vSeed.xy * 9.0) - 0.5) * 0.07;
+    if (look < 11.5) {
+      pAlb = mix(vec3(0.045, 0.028, 0.016), pAlb, smoothstep(0.07, 0.15, eTop));
+      vec3 eRoot, eTip; meadow(vWorld.xz, eRoot, eTip);
+      if (vNl.z > 0.5 && !pCap) pAlb = mix(eRoot * 1.5, eTip * 0.72, smoothstep(0.25, 0.75, aNoise(vLocal.xy * 6.0 + vSeed.xy * 30.0))) * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.06, pEdge)));
+    }
+    grey = 0.0;
+  } else if (look > 9.5) {
     // a window with a light behind it: warm, brightest at its middle, crossed by its leading
     vec2 g = uv * vec2(7.0, 5.0); float lead = (1.0 - smoothstep(0.0, 0.07, min(fract(g.x), 1.0 - fract(g.x)))) + (1.0 - smoothstep(0.0, 0.07, min(fract(g.y), 1.0 - fract(g.y))));
     pAlb = vTint * 0.5; glow = (1.25 - 0.5 * length(uv * vec2(1.6, 3.0))) * (1.0 - 0.6 * min(lead, 1.0));
@@ -207,7 +220,7 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   const base = new THREE.Matrix4().makeRotationX(-Math.PI / 2), m = new THREE.Matrix4();
   const P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), inv = new THREE.Quaternion(), loc = new THREE.Vector3(), dl = new THREE.Vector3();
   // the terraces they stand on do not move: set once
-  const ground = dress(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, terraces.length), terraces);
+  const ground = terraces.length ? dress(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, terraces.length), terraces) : null;
   terraces.forEach((i, k) => { const pc = s.pieces[i]; ground.setMatrixAt(k, m.compose(P.set(...pc.pos), Q.set(0, 0, 0, 1), S.set(...pc.size)).premultiply(base)); });
   // (each piece's pose as last read, kept for aiming and for what a spell reaches)
   const pos = new Float32Array(ids.length * 3), rot = new Float32Array(ids.length * 4);
@@ -449,6 +462,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
       if (k < lo) lo = k; if (k > hi) hi = k;
       if (moved > stir) stir = moved;
       if (moved > 0.05 && moved < 5 && compOf[k] >= 0 && comps[compOf[k]]?.live) rouse(pos[p3], pos[p3 + 1], pos[p3 + 2], 1.4, big);
+      // (what has been thrown off the edge of the ground falls for ever, and the physics would never rest: far enough down, it is held where it is)
+      if (pos[p3 + 2] < -60 && !cap[k]) { const body = s.bodies[ids[k]]; if (body && !body.fixed) body.setFixed(true); }
     }
     const im = mesh.instanceMatrix, moved = hi >= lo;
     if (moved) { im.clearUpdateRanges?.(); im.addUpdateRange?.(lo * 16, (hi - lo + 1) * 16); im.needsUpdate = true; }
@@ -470,6 +485,95 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
   let trees0 = null;
   // (they are raised and standing: all are held fast from the first, until something reaches them)
   holdAll(); asleep = true;
+
+  // ================================================================================================ the ground, where it is dug
+  // The physics' ground is flat squares, each at the height the meadow had there (structures.js). Where the meadow is
+  // dug, the squares it was dug under are taken down below the hole, and the hole's own shape is laid over them in
+  // tiles: each a box turned to lie along the ground there, big where the ground is even and small where it bends,
+  // as many as follow it within a hand's breadth. So what falls into a hole rolls down its side and lies on its
+  // floor. Filled again, the tiles are taken away and the squares put back.
+  const lands = [], CELL = 4, SMALL = 1, NEAR = 0.05, THICK = 1.1, laid = new Map();
+  s.pieces.forEach((pc, i) => { if (pc.mat === 'ground' && pc.role === 'ground' && s.bodies[i]) lands.push({ i, body: s.bodies[i], pos0: [...pc.pos], x0: pc.pos[0] - pc.size[0] / 2, x1: pc.pos[0] + pc.size[0] / 2, z0: -pc.pos[1] - pc.size[1] / 2, z1: -pc.pos[1] + pc.size[1] / 2, top: pc.pos[2] + pc.size[2] / 2, group: s.bodies[i].group, mask: s.bodies[i].collidesWith, down: false }); });
+  let tiles = 0;
+  const tileOpts = { fixed: true, friction: Math.min(1.5, MATS.ground.friction), group: 1 | GROUND_GROUP };
+  /** One tile: over (x0..x1, z0..z1) of the meadow, its top through height `a` at the middle and sloping bx, bz. */
+  const groundTile = (list, x0, x1, z0, z1, a, bx, bz) => {
+    const nl = Math.hypot(bx, bz, 1), n = [-bx / nl, bz / nl, 1 / nl], k = Math.min(1.45, 1 / n[2]), ql = Math.hypot(n[1], n[0], 1 + n[2]);
+    const body = world.addBox({ ...tileOpts, size: [(x1 - x0) * k, (z1 - z0) * k, THICK], position: [(x0 + x1) / 2 - n[0] * THICK / 2, -(z0 + z1) / 2 - n[1] * THICK / 2, a - n[2] * THICK / 2], rotation: [-n[1] / ql, n[0] / ql, 0, (1 + n[2]) / ql] });
+    if (body) { list.push(body); tiles++; }
+    return Boolean(body);
+  };
+  /** The ground over a stretch is laid in tiles: one if one lies near enough to all of it, else four stretches each laid so. */
+  const layGround = (list, x0, x1, z0, z1, small) => {
+    const n = Math.max(3, Math.round((x1 - x0) / 0.5) + 1), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, hs = [];
+    let dug = false, sum = 0, sx = 0, sz = 0, sxx = 0, szz = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = x0 + (x1 - x0) * (i / (n - 1)), z = z0 + (z1 - z0) * (j / (n - 1)), h = meadow.ground(x, z);
+      if (Math.abs(meadow.dugAt(x, z)) > 0.05) dug = true;
+      hs.push(h); sum += h; sx += h * (x - cx); sz += h * (z - cz); sxx += (x - cx) ** 2; szz += (z - cz) ** 2;
+    }
+    if (!dug) {
+      // (ground nobody has dug: as it was for the physics, level, at the height of the square that lay here)
+      let top = -1e9; for (const L of lands) if (cx > L.x0 && cx < L.x1 && cz > L.z0 && cz < L.z1) top = Math.max(top, L.top);
+      if (top > -1e8) groundTile(list, x0, x1, z0, z1, top, 0, 0);
+      return;
+    }
+    const a = sum / hs.length, bx = sx / sxx, bz = sz / szz;
+    let off = 0;
+    for (let j = 0, q = 0; j < n; j++) for (let i = 0; i < n; i++, q++) off = Math.max(off, Math.abs(hs[q] - (a + bx * (x0 + (x1 - x0) * (i / (n - 1)) - cx) + bz * (z0 + (z1 - z0) * (j / (n - 1)) - cz))));
+    if (off <= NEAR || x1 - x0 <= small + 1e-6 || tiles > TILES - 8) { groundTile(list, x0, x1, z0, z1, a, bx, bz); return; }
+    layGround(list, x0, cx, z0, cz, small); layGround(list, cx, x1, z0, cz, small); layGround(list, x0, cx, cz, z1, small); layGround(list, cx, x1, cz, z1, small);
+  };
+  /** The meadow was dug (or filled again) somewhere in (x0, z0, x1, z1): the physics' ground there is laid again to fit it. */
+  const relay = ([x0, z0, x1, z1], coarse = SMALL) => {
+    wake();
+    const near = lands.filter((L) => L.x1 > x0 && L.x0 < x1 && L.z1 > z0 && L.z0 < z1), cells = new Set();
+    for (const L of near) {
+      // (how low the ground now lies anywhere over it, and whether any of it has been moved at all)
+      // (whether any of the ground over it has been moved. If so it is not taken away, since things are welded to
+      // some of them: it stays where it is and nothing touches it any more, the tiles laid over it standing in for it)
+      let moved = false;
+      for (let z = L.z0; z <= L.z1 + 1e-6 && !moved; z += 0.5) for (let x = L.x0; x <= L.x1 + 1e-6; x += 0.5) if (Math.abs(meadow.dugAt(x, z)) > 0.05) { moved = true; break; }
+      if (moved !== L.down) { L.down = moved; if (moved) L.body.setCollisionGroups(0, 0); else L.body.setCollisionGroups(L.group, L.mask); }
+      // (what was mortared to it over the hole is mortared to nothing now)
+      if (moved) for (const wi of s.weldsOf[L.i]) { if (!s.joints[wi]) continue; const w = s.welds[wi], o = w.a === L.i ? w.b : w.a, pc = s.pieces[o]; if (meadow.dugAt(pc.pos[0], -pc.pos[1]) < -0.12) s.release(o); }
+      for (let j = Math.floor(L.z0 / CELL); j * CELL < L.z1; j++) for (let i = Math.floor(L.x0 / CELL); i * CELL < L.x1; i++) cells.add(i + ',' + j);
+    }
+    // (the oldest holes give up their small tiles first, if there are too many: their ground is laid coarser)
+    let small = coarse;
+    for (const key of cells) { const old = laid.get(key); if (old) { for (const b of old) b.remove(); tiles -= old.length; laid.delete(key); } }
+    if (tiles > TILES * 0.75) small = Math.max(small, 2);
+    for (const key of cells) {
+      const [i, j] = key.split(',').map(Number), cx = (i + 0.5) * CELL, cz = (j + 0.5) * CELL;
+      // (only where a square that lay here has been taken down)
+      if (!lands.some((L) => L.down && L.x1 > i * CELL && L.x0 < (i + 1) * CELL && L.z1 > j * CELL && L.z0 < (j + 1) * CELL)) continue;
+      const list = [];
+      layGround(list, i * CELL, (i + 1) * CELL, j * CELL, (j + 1) * CELL, small);
+      if (list.length) laid.set(key, list);
+      void cx; void cz;
+    }
+    // (and whatever stands or lies there is let go, to find its new footing)
+    rouse((x0 + x1) / 2, -(z0 + z1) / 2, null, Math.max(x1 - x0, z1 - z0) / 2 + 2);
+  };
+  meadow.onDig = relay;
+  // (a tree that stood on a top the Cleave took off the land has nothing under it: it comes down as logs, going the way the top goes)
+  meadow.onCap = (inCap, way) => { for (const g of groves) if (g.state === 'stand' && inCap(g.x0, g.z0)) toLogs(g, () => [way.x * 3, -way.z * 3, 1 + Math.random()]); };
+
+  // ================================================================================================ the ground, broken
+  // Sods and clods (structures.js): put where the ground is broken, at the height it was, and thrown. Sods are laid
+  // over the place like paving that has cracked, each with a corner broken off it; clods anywhere among them.
+  const sodKs = [], clodKs = [];
+  for (let k = 0; k < ids.length; k++) { const pc = s.pieces[ids[k]]; if (pc.mat === 'earth') (pc.role === 'sod' ? sodKs : clodKs).push(k); }
+  let sodNext = 0, clodNext = 0;
+  const lookAttr = mesh.geometry.attributes.aLook, clipAttr0 = mesh.geometry.attributes.aClip;
+  const throwOut = (k, at, yaw, vel, spin) => {
+    const body = s.bodies[ids[k]];
+    if (!body) return;
+    cap[k] = null;
+    if (compOf[k] >= 0 && comps[compOf[k]]) comps[compOf[k]].live = true;
+    body.setFixed(false);
+    body.set({ position: at, rotation: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)], velocity: vel, angularVelocity: spin });
+  };
 
   /** A point (or a direction) of the physics' own, into a block's own frame. */
   const local = (k, v, out) => out.copy(v).applyQuaternion(inv.set(-rot[k * 4], -rot[k * 4 + 1], -rot[k * 4 + 2], rot[k * 4 + 3]));
@@ -498,6 +602,36 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
     },
     /** Whether the physics is resting (nothing has moved for a while), and how far the piece that moved most went last frame. */
     get asleep() { return asleep; },
+    /**
+     * The ground about (x, z) is broken up and thrown out, as far as r: so many sods from where the turf was, laid as
+     * it lay, and so many clods. `power`: how hard (1: a great blast). They go up and outward from the middle; what
+     * was nearest the middle goes highest. (Call it once the hole is dug: they start from where the ground was.)
+     */
+    heave(x, z, r, { sods = 24, clods = 48, power = 1, up = 1 } = {}) {
+      wake();
+      const rnd = (v) => (Math.random() - 0.5) * 2 * v;
+      for (let q = 0; q < sods && sodKs.length; q++) {
+        const k = sodKs[sodNext++ % sodKs.length], sz = s.pieces[ids[k]].size;
+        const a = q * 2.39996 + rnd(0.3), f = Math.sqrt((q + 0.5) / sods), rr = r * 0.92 * f, px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr;
+        const turf = meadow.grassAt(px, pz) > 0.2 || meadow.dugAt(px, pz) < -0.05, h = meadow.ground(px, pz) - Math.min(0, meadow.dugAt(px, pz));
+        // (a corner broken off it: no two the same)
+        const t = Math.random() * 6.283, mx = Math.cos(t), my = Math.sin(t), reach = (Math.abs(mx) * sz[0] + Math.abs(my) * sz[1]) / 2;
+        clipAttr0.setXYZW(k, -mx, -my, rnd(0.25), -reach * (0.45 + 0.3 * Math.random()));
+        lookAttr.setX(k, turf ? 11 : 12);
+        const out = (1.5 + 6 * f) * power * (0.6 + 0.7 * Math.random()), lift = (5 + 6 * (1 - f)) * power * up * (0.6 + 0.7 * Math.random());
+        throwOut(k, [px, -pz, h + sz[2] / 2 + 0.1], Math.random() * 6.283, [Math.cos(a) * out, -Math.sin(a) * out, lift], [rnd(4), rnd(4), rnd(2.5)]);
+      }
+      for (let q = 0; q < clods && clodKs.length; q++) {
+        const k = clodKs[clodNext++ % clodKs.length];
+        const a = Math.random() * 6.283, f = Math.sqrt(Math.random()), rr = r * f, px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, h = meadow.ground(px, pz) - Math.min(0, meadow.dugAt(px, pz));
+        clipAttr0.setXYZW(k, 0, 0, 0, 0); lookAttr.setX(k, 12);
+        const out = (2 + 9 * f) * power * (0.4 + Math.random()), lift = (6 + 9 * (1 - f)) * power * up * (0.4 + Math.random());
+        throwOut(k, [px, -pz, h + 0.2 + 0.5 * Math.random()], Math.random() * 6.283, [Math.cos(a) * out, -Math.sin(a) * out, lift], [rnd(9), rnd(9), rnd(9)]);
+      }
+      lookAttr.needsUpdate = true; clipAttr0.needsUpdate = true;
+    },
+    /** How many tiles of dug ground are laid in the physics, and over how many squares. */
+    get tiles() { return [tiles, laid.size, lands.filter((L) => L.down).length]; },
     /**
      * What the Cleave lifted is carried up off its cut (fast: it is there in a fifth of a second, by the clock on the
      * wall, not the world's slowed one), held, and after a second let go, turning over as it falls.
@@ -1053,7 +1187,8 @@ export async function createRuin({ air, meadow, scene, fx, say, turn }) {
         const dx = pos[k * 3] - cx, dy = pos[k * 3 + 1] - cy, d = Math.hypot(dx, dy);
         if (d < from || d >= to || d > far) continue;
         if (s.weldsOf[ids[k]].some((i) => s.joints[i])) continue;
-        const f = speed * (1 - d / far) * s.mass[ids[k]], l = d || 1;
+        // (earth just broken out of the ground is heavy, wet and low: the wind rolls it over, and does not carry it off)
+        const f = speed * (1 - d / far) * s.mass[ids[k]] * (s.pieces[ids[k]].mat === 'earth' ? 0.07 : 1), l = d || 1;
         body.applyImpulse([(dx / l) * f, (dy / l) * f, 0.35 * f]);
         n++;
       }

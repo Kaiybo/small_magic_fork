@@ -175,7 +175,15 @@ export function createBlast({ air, world, fx, fire, ruin, scene }) {
     world.mark(C.x, C.z, 12, 3, -1);
     if (onWater) for (let i = 0; i < 40; i++) fx.spawn({ kind: 2, x: C.x + rnd(6), y: world.water + 0.5, z: C.z + rnd(6), vx: rnd(3), vy: 3 + 5 * Math.random(), vz: rnd(3), life: 2.5 + 2 * Math.random(), size: [1.5, 6], colour: [0.92, 0.95, 1], alpha: 0.45, drag: 0.6 });
     fire.scorch(C.x, C.z, 10.5);
+    // (and the ground itself: a hole is blown in it, the earth thrown out round it)
+    if (world.digs && !onWater) world.dig(C.x, C.z, 7.2, 2.7);
     ruin?.blast(at.copy(C).setY(C.y + 1), 17, 3.4);
+    if (world.digs && !onWater) {
+      // (the ground it was dug out of: sods and clods of it thrown up and out, and a fountain of loose earth)
+      ruin?.heave?.(C.x, C.z, 7.2, { sods: 26, clods: 56 });
+      for (let i = 0; i < 150; i++) { const a = Math.random() * 6.283, sp = 5 + 20 * Math.random(), r0 = 5 * Math.random(); fx.spawn({ kind: 4, x: C.x + Math.cos(a) * r0, y: g + 0.3, z: C.z + Math.sin(a) * r0, vx: Math.cos(a) * sp, vy: 9 + 22 * Math.random(), vz: Math.sin(a) * sp, life: 2 + 1.6 * Math.random(), size: [0.09 + 0.12 * Math.random(), 0.09 + 0.1 * Math.random()], colour: Math.random() < 0.5 ? [0.32, 0.2, 0.1] : [0.16, 0.1, 0.06], grav: -16, drag: 0.35, rot: Math.random() * 6.283, spin: rnd(12) }); }
+      for (let i = 0; i < 26; i++) { const a = Math.random() * 6.283, sp = 3 + 7 * Math.random(); fx.spawn({ kind: 2, x: C.x + rnd(4), y: g + 0.6, z: C.z + rnd(4), vx: Math.cos(a) * sp, vy: 5 + 9 * Math.random(), vz: Math.sin(a) * sp, life: 2.2 + 1.5 * Math.random(), size: [1.6, 6.5], colour: [0.42, 0.3, 0.2], alpha: 0.5, drag: 0.9 }); }
+    }
     // the trees get it as the ring reaches them
     pending.length = 0;
     for (let t = 1; t < world.trees.length; t++) { const tree = world.trees[t], d = Math.hypot(tree.x - C.x, tree.z - C.z) - tree.r; if (d < 44) pending.push({ d: Math.max(0, d), tree }); }
