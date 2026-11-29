@@ -44,6 +44,7 @@ import { createCleave } from './cleave.js';
 import { createGiant } from './giant.js';
 import { createDruid } from './druid.js';
 import { createHorde } from './horde.js';
+import { createUpdater } from './update.js';
 
 const q = new URLSearchParams(location.search);
 const capture = q.has('capture'), testing = q.has('patch-test');
@@ -546,6 +547,11 @@ if (!capture) {
   lab.music = music;
   if (!testing) settle();
   const BACK = { do: 'back', text: 'Back' };
+  // (played with `npm run play`, the game can be updated from GitHub from here: update.js and tools/play.mjs)
+  // (asked once the menu is made, further down: what it hears back is drawn in the menu)
+  const updater = createUpdater({ onChange: () => { if (menu?.shown) menu.draw(); } });
+  if (!testing) setTimeout(() => updater.check(), 0);
+  const U = updater.state;
   const key = (k, what) => `<i>${k}</i><span>${what}</span>`;
   const pages = {
     main: () => ({
@@ -556,6 +562,7 @@ if (!capture) {
         { do: 'quick', text: 'Quick match', off: !online },
         { do: 'practise', text: 'Practise' },
         dev && { do: 'rules', text: 'Rules', value: duel.sets[rulesKey].name },
+        U.can && U.behind > 0 && { do: 'updating', text: 'Update the game', value: `${U.behind} new` },
         { do: 'controls', text: 'Controls' },
         { do: 'settings', text: 'Settings' },
         { do: 'credits', text: 'Credits' },
@@ -587,8 +594,17 @@ if (!capture) {
         { do: 'view', text: 'View', value: SET.behind ? (duel ? 'from behind him' : 'from behind her') : (duel ? 'through his eyes' : 'through her eyes') },
         dev && { do: 'look', text: 'Looking about', value: LOOKS[SET.look] ?? 'as made' },
         { do: 'padkind', text: 'Controller shown as', value: KINDS.find(([k]) => k === SET.pad)?.[1] ?? KINDS[0][1] },
+        U.can && { do: 'updating', text: 'Update', value: updater.told() },
         BACK,
       ],
+    }),
+    // what is new on GitHub, and the game updated to it: pulled and built by tools/play.mjs, then the page reloads
+    updating: () => ({
+      title: 'Update',
+      text: U.done ? `<p><b>Updated</b> (${U.done.count} new). Reloading…</p>`
+        : U.busy ? '<p>Fetching and building the new version. This takes a few seconds…</p>'
+        : `${U.failed ? `<p><b>${U.failed}</b></p>` : ''}${U.checking ? '<p>Looking on GitHub…</p>' : U.offline ? '<p>GitHub could not be reached</p>' : U.behind ? `<p>${U.behind} new on GitHub:</p><p class="small">${U.subjects.map((t) => t.replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))).join('<br>')}</p>` : `<p>Up to date${U.local ? ` (${U.local})` : ''}</p>`}${U.why && !U.behind ? `<p class="small">${U.why}</p>` : ''}`,
+      lines: [{ do: 'update-now', text: U.behind ? 'Update now' : 'Look again', off: U.busy || U.checking || Boolean(U.done) }, { ...BACK, off: U.busy }],
     }),
     // (in a game: stopped, or, against another player, only the mouse let go, for their page goes on)
     pause: () => ({
@@ -639,6 +655,8 @@ if (!capture) {
       else if (act === 'look') { SET.look = (SET.look + 1) % LOOK.length; settle(); menu.draw(); }
       else if (act === 'padkind') { const i = KINDS.findIndex(([k]) => k === SET.pad); SET.pad = KINDS[(i + 1) % KINDS.length][0]; settle(); showDevice(); menu.draw(); }
       else if (act === 'back') { if (!begun && (net?.state.phase === 'waiting' || net?.state.phase === 'joining')) net.leave(); else page(begun ? 'pause' : 'main'); }
+      else if (act === 'update-now') { if (U.behind) updater.run(); else updater.check(true); }
+      else if (act === 'updating') { page('updating'); if (!U.busy) updater.check(true); }
       else if (pages[act]) page(act);
     },
   }) : null;

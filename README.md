@@ -117,6 +117,19 @@ name with what it is for, and how to swap in your own. Open the game with `?bare
 
 ## Building and running
 
+To play on your own computer and keep it up to date with GitHub, clone the repo with git and run:
+
+```sh
+npm install
+npm run play       # builds if need be, and serves the game at http://127.0.0.1:5550/
+```
+
+Whenever something new is pushed to the branch your copy follows, the title menu shows **Update the game**, and
+**Settings → Update** is always there: choosing it pulls the new commits, installs packages if they changed,
+rebuilds, and reloads the page (`tools/play.mjs`, `src/update.js`). It only fast-forwards: a copy with changes of
+its own is never overwritten, and says so. (Restart `npm run play` if an update changed `tools/play.mjs` itself.)
+
+
 ```sh
 npm install
 npm run build      # writes dist/, with the licence files and the list of recordings that are there
